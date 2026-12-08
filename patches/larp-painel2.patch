@@ -1,0 +1,78 @@
+diff --git a/crates/larp-gpu/src/overlay/perf.rs b/crates/larp-gpu/src/overlay/perf.rs
+index 3c382fd..3a7c4bc 100644
+--- a/crates/larp-gpu/src/overlay/perf.rs
++++ b/crates/larp-gpu/src/overlay/perf.rs
+@@ -293,6 +293,52 @@ mod sampler {
+         super::super::show_in_corner(panel);
+     }
+ 
++    /// Painel compacto pedido por LARP_PERF_COMPACT=1 (lido uma vez).
++    fn compacto() -> bool {
++        static C: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++        *C.get_or_init(|| std::env::var("LARP_PERF_COMPACT").is_ok_and(|v| !matches!(v.trim(), "" | "0")))
++    }
++
++    /// Uso de CPU do PC inteiro desde a ultima leitura (GetSystemTimes).
++    fn cpu_pct() -> Option<f32> {
++        use windows_sys::Win32::Foundation::FILETIME;
++        use windows_sys::Win32::System::Threading::GetSystemTimes;
++        static ANTES: Mutex<Option<(u64, u64, u64)>> = Mutex::new(None);
++        static ULTIMO: Mutex<Option<f32>> = Mutex::new(None);
++        let ft = |f: FILETIME| (u64::from(f.dwHighDateTime) << 32) | u64::from(f.dwLowDateTime);
++        let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
++        let (mut idle, mut kernel, mut user) = (zero, zero, zero);
++        // SAFETY: tres FILETIME que a chamada preenche.
++        if unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) } == 0 {
++            return None;
++        }
++        let agora = (ft(idle), ft(kernel), ft(user));
++        let mut antes = ANTES.lock().unwrap_or_else(|e| e.into_inner());
++        let mut ultimo = ULTIMO.lock().unwrap_or_else(|e| e.into_inner());
++        if let Some((i0, k0, u0)) = *antes {
++            let total = agora.1.saturating_sub(k0) + agora.2.saturating_sub(u0);
++            if total > 0 {
++                let ocioso = agora.0.saturating_sub(i0);
++                *ultimo = Some(100.0 * total.saturating_sub(ocioso) as f32 / total as f32);
++            }
++        }
++        *antes = Some(agora);
++        *ultimo
++    }
++
++    /// RAM do PC: porcentagem em uso e quanto esta ocupado.
++    fn ram_pc() -> String {
++        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
++        // SAFETY: estrutura simples que a chamada preenche.
++        let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
++        m.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
++        // SAFETY: estrutura com o tamanho informado.
++        if unsafe { GlobalMemoryStatusEx(&mut m) } == 0 || m.ullTotalPhys == 0 {
++            return "-".to_owned();
++        }
++        format!("{}%  {:.1} GB", m.dwMemoryLoad, gb(m.ullTotalPhys - m.ullAvailPhys))
++    }
++
+     fn span(column: u16, text: impl Into<String>, tone: Tone) -> Span {
+         Span {
+             column,
+@@ -453,6 +499,20 @@ mod sampler {
+                 head.push(span(3, "fps", Tone::Dim));
+             }
+             let mut rows = vec![Row { band: Band::Head, spans: head }];
++            // Painel compacto (LARP_PERF_COMPACT=1): so fps, geracao de
++            // quadros, CPU, GPU e RAM do PC.
++            if compacto() {
++                let fg = match shown {
++                    Some(shown) if each > 0 => format!("{each}x  {shown:.0} fps"),
++                    _ => "-".to_owned(),
++                };
++                rows.push(line("FG", fg, Tone::Rgb(GENERATED)));
++                rows.push(line("CPU", cpu_pct().map_or("-".to_owned(), |p| format!("{p:.0}%")), Tone::Value));
++                let busy = f32::from_bits(BUSY.load(Ordering::Relaxed));
++                rows.push(line("GPU", if busy.is_nan() { "-".to_owned() } else { format!("{busy:.0}%") }, Tone::Value));
++                rows.push(line("RAM", ram_pc(), Tone::Value));
++                return Panel { columns: 20, rows };
++            }
+             // The frames' times, a bar each, the top of the graph the
+             // longest (at least 33.3 ms, a frame at 30 fps); one more than
+             // half again as long as the median is a hitch.

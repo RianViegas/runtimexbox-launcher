@@ -1,0 +1,149 @@
+# Configuracao do launcher Runtime Xbox.
+# Fica em <raiz>\config\launcher.toml (a raiz e a pasta acima de launcher\RuntimeXbox.exe; num PC novo, %USERPROFILE%\RuntimeXbox).
+# Se o arquivo nao existir, o launcher cria este modelo na primeira vez.
+#
+# So entram aqui ports em que voce confia: o launcher baixa o CODIGO-FONTE do repositorio listado,
+# compila e instala sozinho. Nunca usa binario pronto dos ports.
+#
+# Marcadores aceitos em args, env e caminhos: {raiz} {bin} {dados} {jogo} {jogo_dir}
+
+# Executavel do jogo. Vazio: le config\jogo-exe.txt (o que o Painel antigo usava).
+jogo = ""
+# Port que ja vem selecionado.
+port_padrao = "larp"
+# Ao abrir: confere dependencias, atualiza o launcher e os ports.
+verificar_ao_abrir = true
+# Esconde o cursor depois de N segundos sem mexer o mouse com o jogo em primeiro plano (0 desliga).
+esconder_cursor_seg = 3
+# Mede o fps de cada partida com o PresentMon (Intel) e grava em dados\fps\historico.csv.
+medir_fps = true
+
+[launcher]
+# Repositorio PRIVADO do proprio launcher (autoatualizacao). O token so-leitura fica no
+# Gerenciador de Credenciais do Windows (botao "Token do GitHub"), nunca aqui.
+repo = "https://github.com/RianViegas/runtimexbox-launcher.git"
+ramo = "main"
+
+# ---------------------------------------------------------------- LarpCity (principal)
+[[port]]
+id = "larp"
+nome = "LarpCity"
+ativo = true
+repo = "https://github.com/larpcity/larp.git"
+repos_antigos = ["https://github.com/gamingwithhomie/larp.git"]
+ramo = "main"
+fonte = 'fontes\larp'
+instalacao = 'larp\bin'
+dados = 'larp'
+build = ["build", "--release", "--locked", "-p", "larp"]
+exe = 'target\release\larp.exe'
+copiar = [['target\shader-replace', 'shader-replace']]
+# Patches locais (pasta config\patches), aplicados com git apply antes de compilar.
+patches = ['larp-painel2.patch']
+runtimes = ["agility", "dlss"]
+args = ["run", "{jogo}", "--execute", "--console", "series-x"]
+processos = ["larp.exe", "game_scarlett_master.exe"]
+
+[port.env]
+LARP_GAME_DIR = '{jogo_dir}'
+LARP_CACHE_DIR = '{dados}\cache'
+LARP_DATA_DIR = '{dados}\data'
+LARP_DLSS_PATH = '{bin}\dlss'
+LARP_RESOLUTION = "1440p"
+LARP_UPSCALER = "dlss"
+LARP_UPSCALER_SCALE = "0.5"
+LARP_FRAME_GENERATION = "2x"
+LARP_FRAME_GENERATOR = "dlss"
+LARP_DISPLAY_MODE = "borderless"
+LARP_BORDERLESS_EXACT = "1"
+LARP_PIPELINE_WAIT_MS = "8"
+LARP_AUDIO_LOCK = "1"
+LARP_PERF_OVERLAY = "1"
+LARP_PERF_COMPACT = "1"
+LARP_PANEL_CORNER = "top-right"
+LARP_LANGUAGE = "pt-BR"
+LARP_PROMPTS = "playstation"
+LARP_FRAME_RATE = "100"
+
+[port.saves]
+sub = '7952987A\saves\0009000000000001\00000000-0000-0000-0000-00007952987a'
+pasta = '{dados}\data'
+# Antes de abrir traz o save mais novo destas pastas; ao fechar devolve para a primeira.
+importar_de = ['{raiz}\dados\saves', '%LOCALAPPDATA%\victory\data', '%LOCALAPPDATA%\donnie\data']
+devolver_para = ['{raiz}\dados\saves']
+
+# ---------------------------------------------------------------- larp-amd
+[[port]]
+id = "larp-amd"
+nome = "larp-amd"
+ativo = true
+repo = "https://github.com/iceboerg00/larp-amd.git"
+ramo = "main"
+fonte = 'fontes\larp-amd'
+instalacao = 'ports\larp-amd\bin'
+dados = 'ports\larp-amd'
+build = ["build", "--release", "--locked", "-p", "larp"]
+exe = 'target\release\larp.exe'
+copiar = [['target\shader-replace', 'shader-replace']]
+runtimes = ["agility", "fsr", "xess", "dlss"]
+args = ["run", "{jogo}", "--execute", "--console", "series-x"]
+processos = ["larp.exe", "game_scarlett_master.exe"]
+
+[port.env]
+LARP_GAME_DIR = '{jogo_dir}'
+LARP_CACHE_DIR = '{dados}\cache'
+LARP_DATA_DIR = '{dados}\data'
+LARP_DLSS_PATH = '{bin}\dlss'
+LARP_FSR_PATH = '{bin}\fsr'
+LARP_XESS_PATH = '{bin}\xess'
+LARP_RESOLUTION = "1440p"
+LARP_DISPLAY_MODE = "borderless"
+LARP_BORDERLESS_EXACT = "1"
+LARP_PANEL_CORNER = "top-right"
+LARP_LANGUAGE = "pt-BR"
+LARP_PROMPTS = "playstation"
+LARP_FRAME_RATE = "100"
+
+[port.saves]
+sub = '7952987A\saves\0009000000000001\00000000-0000-0000-0000-00007952987a'
+pasta = '{dados}\data'
+importar_de = ['{raiz}\dados\saves', '{raiz}\larp\data']
+devolver_para = ['{raiz}\dados\saves']
+
+# ---------------------------------------------------------------- MiniXS
+[[port]]
+id = "minixs"
+nome = "MiniXS"
+ativo = true
+repo = "https://github.com/Androtim/MiniXS.git"
+ramo = "main"
+fonte = 'fontes\MiniXS'
+instalacao = 'ports\MiniXS\bin'
+dados = 'ports\MiniXS'
+build = ["build", "--release", "--locked", "--bin", "MiniXS"]
+exe = 'target\release\MiniXS.exe'
+# Os shaders de substituicao vao embutidos no MiniXS.exe.
+copiar = []
+runtimes = ["agility", "dlss", "fsr"]
+# Sem --series-s o MiniXS usa o perfil Series X.
+args = ["play", "{jogo}", "--res", "1440p", "--dlss", "performance", "--framegen", "2x", "--fps", "100"]
+processos = ["MiniXS.exe", "game_scarlett_master.exe"]
+
+[port.env]
+LARP_GAME_DIR = '{jogo_dir}'
+LARP_CACHE_DIR = '{dados}\cache'
+LARP_DATA_DIR = '{dados}\data'
+LARP_DLSS_PATH = '{bin}\dlss'
+LARP_FSR_PATH = '{bin}\fsr'
+LARP_RESOLUTION = "1440p"
+LARP_DISPLAY_MODE = "borderless"
+LARP_BORDERLESS_EXACT = "1"
+LARP_PANEL_CORNER = "top-right"
+LARP_LANGUAGE = "pt-BR"
+LARP_PROMPTS = "playstation"
+
+[port.saves]
+sub = '7952987A\saves\0009000000000001\00000000-0000-0000-0000-00007952987a'
+pasta = '{dados}\data'
+importar_de = ['{raiz}\dados\saves', '{raiz}\larp\data']
+devolver_para = ['{raiz}\dados\saves']

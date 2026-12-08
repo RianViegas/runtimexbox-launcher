@@ -1,0 +1,8 @@
+/target/
+# Logo do GTA VI: marca de terceiros, fica fora do repositorio (ver README).
+/recursos/
+*.ico
+*.jpg
+*.png
+# Scripts antigos do PC, so para consulta local.
+/referencia/
