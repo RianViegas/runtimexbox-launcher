@@ -6,6 +6,8 @@ fn main() {
     println!("cargo:rerun-if-env-changed=RXL_ICONE");
     println!("cargo:rerun-if-changed=recursos/icone.ico");
     println!("cargo:rerun-if-changed=.git/HEAD");
+    // HEAD so muda de conteudo ao trocar de ramo; o log muda a cada commit/checkout.
+    println!("cargo:rerun-if-changed=.git/logs/HEAD");
 
     let commit = Command::new("git")
         .args(["rev-parse", "--short=9", "HEAD"])
