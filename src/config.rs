@@ -134,13 +134,21 @@ pub fn carregar(raiz: &Raiz) -> Result<Config, String> {
     toml::from_str::<Config>(&txt).map_err(|e| format!("{}: {e}", arq.display()))
 }
 
+/// Tira BOM (arquivo gravado pelo PowerShell/Painel antigo), marcas invisiveis de direcao
+/// ("Copiar como caminho" pode trazer U+202A), espacos e aspas.
+pub fn limpar_caminho(s: &str) -> String {
+    let invisivel = |c: char| matches!(c, '\u{feff}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}');
+    let s: String = s.chars().filter(|c| !invisivel(*c)).collect();
+    s.trim().trim_matches('"').trim().to_string()
+}
+
 impl Config {
     /// Caminho do jogo: o da config ou o de config\jogo-exe.txt.
     pub fn jogo(&self, raiz: &Raiz) -> Option<PathBuf> {
-        let s = if self.jogo.trim().is_empty() {
-            fs::read_to_string(raiz.0.join(r"config\jogo-exe.txt")).ok()?.trim().trim_matches('"').to_string()
+        let s = if limpar_caminho(&self.jogo).is_empty() {
+            limpar_caminho(&fs::read_to_string(raiz.0.join(r"config\jogo-exe.txt")).ok()?)
         } else {
-            self.jogo.trim().to_string()
+            limpar_caminho(&self.jogo)
         };
         if s.is_empty() { None } else { Some(PathBuf::from(crate::util::expandir_env(&s))) }
     }
@@ -283,5 +291,11 @@ mod testes {
             l.expandir("{jogo_dir}", &r, Some(Path::new(r"D:\G\game.exe"))),
             r"D:\G"
         );
+    }
+
+    #[test]
+    fn caminho_com_bom() {
+        assert_eq!(super::limpar_caminho("\u{feff}C:\\Jogo\\a.exe\r\n"), r"C:\Jogo\a.exe");
+        assert_eq!(super::limpar_caminho("\u{202a}\"C:\\x y\\a.exe\""), r"C:\x y\a.exe");
     }
 }
