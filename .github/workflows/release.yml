@@ -1,0 +1,54 @@
+# Compila o launcher a partir do codigo da tag e publica o release (exe + sha256 + atestado de origem).
+# O exe do release usa um icone neutro: o logo e de terceiros e nao entra no repositorio.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Toolchain do rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Compilar
+        run: cargo build --release --locked
+
+      - name: Testes
+        run: cargo test --release --locked
+
+      - name: sha256
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force saida | Out-Null
+          Copy-Item target\release\RuntimeXbox.exe saida\
+          $h = (Get-FileHash saida\RuntimeXbox.exe -Algorithm SHA256).Hash.ToLower()
+          "$h  RuntimeXbox.exe" | Set-Content -NoNewline -Encoding ascii saida\RuntimeXbox.exe.sha256
+          Get-Content saida\RuntimeXbox.exe.sha256
+
+      - name: Atestado de origem (quem compilou e de qual commit)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: saida/RuntimeXbox.exe
+
+      - name: Publicar release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" saida\RuntimeXbox.exe saida\RuntimeXbox.exe.sha256 `
+            --title "Runtime Xbox ${{ github.ref_name }}" --generate-notes `
+            --notes "Compilado pelo GitHub Actions a partir do commit ${{ github.sha }}. Confira: gh attestation verify RuntimeXbox.exe --repo ${{ github.repository }}"

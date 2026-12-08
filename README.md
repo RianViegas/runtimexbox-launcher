@@ -2,6 +2,26 @@
 
 Launcher pessoal dos ports de GTA VI (RuntimeXbox). Ele substitui o antigo `Painel.ps1`.
 
+## Instalar num PC novo
+
+Cole no PowerShell (sem admin):
+
+```powershell
+irm https://raw.githubusercontent.com/RianViegas/runtimexbox-launcher/main/instalar.ps1 | iex
+```
+
+Ele baixa o `RuntimeXbox.exe` do [último release](https://github.com/RianViegas/runtimexbox-launcher/releases/latest), confere o sha256, instala em `%LOCALAPPDATA%\RuntimeXbox`, cria os atalhos na Área de Trabalho e no Iniciar e abre o launcher. O launcher instala o resto (Git, Rust, Build Tools, ports) e a aba **Compartilhar com outro PC > Receber** traz o jogo de outro PC.
+
+Com um ícone seu para os atalhos (o exe publicado usa um ícone neutro):
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/RianViegas/runtimexbox-launcher/main/instalar.ps1))) -Icone C:\caminho\icone.ico
+```
+
+Manual: baixe `RuntimeXbox.exe` e `RuntimeXbox.exe.sha256` na página de [Releases](https://github.com/RianViegas/runtimexbox-launcher/releases), confira com `Get-FileHash RuntimeXbox.exe`, ponha o exe em `%LOCALAPPDATA%\RuntimeXbox\launcher\`, crie a pasta `%LOCALAPPDATA%\RuntimeXbox\config` e abra o exe.
+
+O exe do release é compilado pelo GitHub Actions a partir do código da tag (`.github/workflows/release.yml`), com atestado de origem: `gh attestation verify RuntimeXbox.exe --repo RianViegas/runtimexbox-launcher`.
+
 É um executável único em Rust com interface egui. Ao abrir, ele faz o seguinte:
 
 1. **Confere as dependências** e instala o que faltar por fontes oficiais. O UAC só aparece quando é preciso:
