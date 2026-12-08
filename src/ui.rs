@@ -53,6 +53,8 @@ struct App {
     inicio: Instant,
     hover_estrelas: Option<Instant>,
     escolha_jogo: Arc<Mutex<Option<String>>>,
+    tem_token: bool,
+    teste_token: Arc<Mutex<Option<String>>>,
 }
 
 pub fn abrir(cfg: Config, raiz: Raiz, p: Compartilhado) {
@@ -90,6 +92,8 @@ pub fn abrir(cfg: Config, raiz: Raiz, p: Compartilhado) {
         inicio: Instant::now(),
         hover_estrelas: None,
         escolha_jogo: Arc::default(),
+        tem_token: cofre::ler().is_some(),
+        teste_token: Arc::default(),
     };
     let opcoes = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -834,22 +838,51 @@ impl App {
                 if botao(ui, "Criar atalhos", true) {
                     self.aviso = criar_atalhos().unwrap_or_else(|e| format!("atalhos: {e}"));
                 }
-                ui.label(RichText::new(format!(
-                    "Token do GitHub (só leitura, para se atualizar): {}",
-                    if cofre::ler().is_some() { "guardado no Cofre" } else { "nenhum" }
-                )).color(SUAVE));
-                ui.add(egui::TextEdit::singleline(&mut self.token).password(true).hint_text("colar token").desired_width(260.0));
-                if ui.add_enabled(!self.token.trim().is_empty(), egui::Button::new("Guardar").min_size(vec2(90.0, 36.0))).clicked() {
-                    self.aviso = match cofre::gravar(&self.token) {
-                        Ok(()) => "Token guardado no Cofre do Windows.".into(),
-                        Err(e) => e,
-                    };
-                    self.token.clear();
-                }
-                if ui.add(egui::Button::new("Apagar").min_size(vec2(90.0, 36.0))).clicked() {
-                    cofre::apagar();
-                    self.aviso = "Token removido do Cofre.".into();
-                }
+            });
+            ui.add_space(4.0);
+            egui::Frame::new().fill(branco(0x0D)).stroke(Stroke::new(1.0, borda())).corner_radius(12).inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                rotulo(ui, "TOKEN DO GITHUB (SÓ LEITURA, PARA O LAUNCHER SE ATUALIZAR)");
+                ui.label(RichText::new(if self.tem_token {
+                    "Guardado no Gerenciador de Credenciais do Windows."
+                } else {
+                    "Nenhum: o launcher funciona normal, só não se atualiza sozinho."
+                }).color(SUAVE));
+                ui.horizontal_wrapped(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut self.token).password(true).hint_text("colar o token aqui").desired_width(300.0));
+                    if ui.add_enabled(!self.token.trim().is_empty(), egui::Button::new("Salvar").min_size(vec2(100.0, 36.0))).clicked() {
+                        self.aviso = match cofre::gravar(&self.token) {
+                            Ok(()) => "Token salvo no Gerenciador de Credenciais do Windows.".into(),
+                            Err(e) => e,
+                        };
+                        self.token.clear();
+                        self.tem_token = cofre::ler().is_some();
+                        *self.teste_token.lock().unwrap() = None;
+                    }
+                    let testando = self.teste_token.lock().unwrap().as_deref() == Some("testando...");
+                    let pode = (self.tem_token || !self.token.trim().is_empty()) && !testando;
+                    if ui.add_enabled(pode, egui::Button::new("Testar").min_size(vec2(100.0, 36.0))).clicked() {
+                        let token = if self.token.trim().is_empty() { cofre::ler().unwrap_or_default() } else { self.token.trim().to_string() };
+                        let (saida, url, ctx) = (self.teste_token.clone(), self.cfg.launcher.repo.clone(), ui.ctx().clone());
+                        *saida.lock().unwrap() = Some("testando...".into());
+                        std::thread::spawn(move || {
+                            let r = cofre::testar(&token, &url).unwrap_or_else(|e| e);
+                            *saida.lock().unwrap() = Some(r);
+                            ctx.request_repaint();
+                        });
+                    }
+                    if ui.add_enabled(self.tem_token, egui::Button::new("Apagar").min_size(vec2(100.0, 36.0))).clicked() {
+                        cofre::apagar();
+                        self.tem_token = false;
+                        *self.teste_token.lock().unwrap() = None;
+                        self.aviso = "Token removido do Gerenciador de Credenciais.".into();
+                    }
+                    if let Some(r) = self.teste_token.lock().unwrap().clone() {
+                        let cor = if r == "ok" { Color32::from_rgb(0x6B, 0xE0, 0x8A) } else if r == "testando..." { SUAVE } else { ERRO };
+                        ui.label(RichText::new(r).color(cor));
+                    }
+                });
+                ui.label(RichText::new("Como criar o token: aba Como usar > Token do GitHub.").size(12.0).color(SUAVE));
             });
             ui.add_space(8.0);
             egui::Frame::new().fill(Color32::from_rgba_unmultiplied(0x0B, 0x04, 0x18, 0x59)).corner_radius(10).inner_margin(14).show(ui, |ui| {
@@ -880,6 +913,16 @@ impl App {
                     ]),
                     ("Desempenho", vec!["Cada partida é medida com o PresentMon; a aba Desempenho mostra a média por port e as últimas partidas."]),
                     ("Outro PC", vec!["A aba Compartilhar com outro PC leva o jogo pela internet (Syncthing), com o passo a passo na tela."]),
+                    ("Token do GitHub (opcional)", vec![
+                        "Serve só para o launcher baixar as próprias atualizações do repositório privado. Sem ele tudo funciona, usando as fontes públicas oficiais.",
+                        "1. Entre no GitHub > foto > Settings > Developer settings > Personal access tokens > Fine-grained tokens > Generate new token.",
+                        "2. Nome: RuntimeXbox Launcher. Expiration: 90 days.",
+                        "3. Repository access: Only select repositories > escolha só runtimexbox-launcher.",
+                        "4. Permissions > Repository permissions > Contents: Read-only (Metadata: Read-only entra sozinho). Nada mais.",
+                        "5. Generate token, copie e cole em Manutenção > Token do GitHub > Salvar, depois clique em Testar (deve aparecer ok).",
+                        "O token fica no Gerenciador de Credenciais do Windows (criptografado para o seu usuário) e só vai no cabeçalho Authorization das chamadas ao GitHub. Não cole o token em chat, e-mail nem arquivo.",
+                        "Quando vencer (90 dias), gere outro do mesmo jeito e salve por cima.",
+                    ]),
                     ("Configuração", vec!["Resolução, DLSS, geração de quadros, fps e a lista de ports ficam em config\\launcher.toml (Manutenção > Configuração)."]),
                 ] {
                     ui.label(semi(t, 18.0).color(LARANJA));
