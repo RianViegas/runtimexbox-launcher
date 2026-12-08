@@ -1,28 +1,58 @@
-//! Janela do launcher (egui).
-use crate::config::{Config, Raiz};
+//! Janela do launcher (egui), no visual do Painel antigo: cena de por do sol neon ao fundo,
+//! titulo em gradiente com brilho, estrelas de "procurado", abas e cartoes translucidos.
+use crate::cena::Cena;
+use crate::config::{Config, Port, Raiz};
 use crate::{Compartilhado, autoatualiza, cofre, fps, jogar, ports, util};
-use eframe::egui::{self, Color32, RichText, Vec2};
+use eframe::egui::{self, Color32, FontFamily, FontId, Pos2, Rect, RichText, Sense, Stroke, pos2, vec2};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const ROSA: Color32 = Color32::from_rgb(255, 92, 160);
-const LARANJA: Color32 = Color32::from_rgb(255, 170, 60);
-const FUNDO: Color32 = Color32::from_rgb(12, 6, 24);
-const CARTAO: Color32 = Color32::from_rgb(28, 14, 48);
-const SUAVE: Color32 = Color32::from_rgb(185, 166, 201);
-const TELA_COMPARTILHAR: &str = "__compartilhar";
+// Paleta do Painel antigo
+const TEXTO: Color32 = Color32::from_rgb(0xF4, 0xEC, 0xF7);
+const TEXTO2: Color32 = Color32::from_rgb(0xE6, 0xE8, 0xEC);
+const SUAVE: Color32 = Color32::from_rgb(0xB9, 0xA6, 0xC9);
+const CINZA: Color32 = Color32::from_rgb(0x8A, 0x93, 0xA3);
+const LARANJA: Color32 = Color32::from_rgb(0xFF, 0x8F, 0x3D);
+const ROSA: Color32 = Color32::from_rgb(0xFF, 0x2A, 0x6D);
+const DESTAQUE: Color32 = Color32::from_rgb(0xFF, 0x4F, 0x88);
+const OURO: Color32 = Color32::from_rgb(0xFF, 0xD1, 0x66);
+const ERRO: Color32 = Color32::from_rgb(255, 120, 120);
+
+fn branco(a: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied(255, 255, 255, a)
+}
+fn cartao_fill() -> Color32 {
+    Color32::from_rgba_unmultiplied(0x0E, 0x06, 0x20, 0xA6)
+}
+fn borda() -> Color32 {
+    Color32::from_rgba_unmultiplied(0xFF, 0x6B, 0x9D, 0x40)
+}
+
+#[derive(PartialEq, Clone, Copy)]
+enum Aba {
+    Jogar,
+    Desempenho,
+    Manutencao,
+    Compartilhar,
+    Ajuda,
+}
 
 struct App {
     cfg: Config,
     raiz: Raiz,
     p: Compartilhado,
     sel: String,
+    aba: Aba,
     token: String,
-    mostrar_token: bool,
     historico: Vec<fps::Partida>,
     lido_hist: Instant,
     icone_ok: bool,
     aviso: String,
     compartilhar: crate::compartilhar::Tela,
+    cena: Option<Cena>,
+    inicio: Instant,
+    hover_estrelas: Option<Instant>,
+    escolha_jogo: Arc<Mutex<Option<String>>>,
 }
 
 pub fn abrir(cfg: Config, raiz: Raiz, p: Compartilhado) {
@@ -49,35 +79,120 @@ pub fn abrir(cfg: Config, raiz: Raiz, p: Compartilhado) {
         raiz,
         p,
         sel,
+        aba: Aba::Jogar,
         token: String::new(),
-        mostrar_token: false,
         historico,
         lido_hist: Instant::now(),
         icone_ok: false,
         aviso: String::new(),
         compartilhar,
+        cena: None,
+        inicio: Instant::now(),
+        hover_estrelas: None,
+        escolha_jogo: Arc::default(),
     };
     let opcoes = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Runtime Xbox")
-            .with_inner_size([1100.0, 720.0])
-            .with_min_inner_size([900.0, 560.0]),
+            .with_inner_size([1280.0, 880.0])
+            .with_min_inner_size([1040.0, 680.0]),
         ..Default::default()
     };
     let _ = eframe::run_native(
         "Runtime Xbox",
         opcoes,
         Box::new(|cc| {
-            let mut v = egui::Visuals::dark();
-            v.panel_fill = FUNDO;
-            v.window_fill = CARTAO;
-            v.selection.bg_fill = ROSA.gamma_multiply(0.6);
-            v.widgets.hovered.weak_bg_fill = Color32::from_rgb(70, 30, 90);
-            v.widgets.inactive.weak_bg_fill = Color32::from_rgb(45, 22, 70);
-            cc.egui_ctx.set_visuals(v);
+            fontes(&cc.egui_ctx);
+            estilo(&cc.egui_ctx);
+            // so para conferir o layout de telas maiores num monitor menor (ex.: RXL_ZOOM=0.75 = 1440p numa tela 1080p)
+            if let Some(z) = std::env::var("RXL_ZOOM").ok().and_then(|z| z.parse::<f32>().ok()) {
+                cc.egui_ctx.set_zoom_factor(z.clamp(0.5, 2.0));
+            }
             Ok(Box::new(app))
         }),
     );
+}
+
+/// Segoe UI (do proprio Windows, nao vai no exe): normal, semibold e black.
+fn fontes(ctx: &egui::Context) {
+    let mut f = egui::FontDefinitions::default();
+    let dir = std::path::Path::new(r"C:\Windows\Fonts");
+    let mut carregar = |nome: &str, arq: &str| -> bool {
+        match std::fs::read(dir.join(arq)) {
+            Ok(b) => {
+                f.font_data.insert(nome.into(), Arc::new(egui::FontData::from_owned(b)));
+                true
+            }
+            Err(_) => false,
+        }
+    };
+    let normal = carregar("segoe", "segoeui.ttf");
+    let semi = carregar("segoe-semi", "seguisb.ttf");
+    let black = carregar("segoe-black", "seguibl.ttf");
+    let simbolos = carregar("segoe-simbolos", "seguisym.ttf");
+    let mut base: Vec<String> = f.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    if simbolos {
+        base.insert(0, "segoe-simbolos".into());
+    }
+    let prop = f.families.get_mut(&FontFamily::Proportional).unwrap();
+    if simbolos {
+        prop.insert(0, "segoe-simbolos".into());
+    }
+    if normal {
+        prop.insert(0, "segoe".into());
+    }
+    let familia = |principal: Option<&str>| {
+        let mut v: Vec<String> = principal.map(|s| vec![s.to_string()]).unwrap_or_default();
+        if normal {
+            v.push("segoe".into());
+        }
+        v.extend(base.iter().cloned());
+        v
+    };
+    f.families.insert(FontFamily::Name("semi".into()), familia(semi.then_some("segoe-semi")));
+    f.families.insert(FontFamily::Name("black".into()), familia(black.then_some("segoe-black")));
+    ctx.set_fonts(f);
+}
+
+fn semi(t: impl Into<String>, tam: f32) -> RichText {
+    RichText::new(t).font(FontId::new(tam, FontFamily::Name("semi".into())))
+}
+
+fn estilo(ctx: &egui::Context) {
+    let mut v = egui::Visuals::dark();
+    v.override_text_color = Some(TEXTO2);
+    v.panel_fill = Color32::TRANSPARENT;
+    v.window_fill = Color32::from_rgba_unmultiplied(0x0E, 0x06, 0x20, 0xF2);
+    v.window_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(0xFF, 0x6B, 0x9D, 0x66));
+    v.extreme_bg_color = branco(0x14);
+    v.faint_bg_color = branco(0x0D);
+    v.selection.bg_fill = Color32::from_rgba_unmultiplied(0xFF, 0x2A, 0x6D, 0x88);
+    v.selection.stroke = Stroke::new(1.0, DESTAQUE);
+    v.hyperlink_color = LARANJA;
+    for (w, a) in [
+        (&mut v.widgets.inactive, 0x22u8),
+        (&mut v.widgets.hovered, 0x30),
+        (&mut v.widgets.active, 0x3A),
+        (&mut v.widgets.open, 0x30),
+    ] {
+        w.weak_bg_fill = branco(a);
+        w.bg_fill = branco(a);
+        w.bg_stroke = Stroke::NONE;
+        w.corner_radius = 10.into();
+        w.fg_stroke = Stroke::new(1.0, TEXTO2);
+        w.expansion = 0.0;
+    }
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, borda());
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXTO2);
+    ctx.set_visuals(v);
+    ctx.global_style_mut(|s| {
+        s.spacing.button_padding = vec2(18.0, 8.0);
+        s.spacing.item_spacing = vec2(10.0, 8.0);
+        s.spacing.interact_size.y = 30.0;
+        s.text_styles.insert(egui::TextStyle::Body, FontId::proportional(15.0));
+        s.text_styles.insert(egui::TextStyle::Button, FontId::proportional(15.0));
+        s.text_styles.insert(egui::TextStyle::Monospace, FontId::monospace(12.5));
+    });
 }
 
 pub fn erro_fatal(msg: &str) {
@@ -113,214 +228,703 @@ fn aplicar_icone() -> bool {
     }
 }
 
+// ---------- pecas visuais ----------
+
+/// Cartao translucido com borda rosa e cantos de 14.
+fn cartao<R>(ui: &mut egui::Ui, margem: f32, f: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Frame::new()
+        .fill(cartao_fill())
+        .stroke(Stroke::new(1.0, borda()))
+        .corner_radius(14)
+        .inner_margin(margem)
+        .show(ui, |ui| {
+            ui.set_min_size(ui.available_size());
+            f(ui)
+        })
+        .inner
+}
+
+fn rotulo(ui: &mut egui::Ui, t: &str) {
+    ui.label(RichText::new(t).size(11.0).color(SUAVE));
+}
+
+/// Retangulo arredondado com gradiente diagonal (c0 no canto superior esquerdo, c1 no inferior direito).
+fn ret_gradiente(p: &egui::Painter, r: Rect, raio: f32, c0: Color32, c1: Color32, alfa: f32) {
+    let mut pts = Vec::new();
+    for (centro, a0) in [
+        (pos2(r.max.x - raio, r.min.y + raio), -90.0f32),
+        (pos2(r.max.x - raio, r.max.y - raio), 0.0),
+        (pos2(r.min.x + raio, r.max.y - raio), 90.0),
+        (pos2(r.min.x + raio, r.min.y + raio), 180.0),
+    ] {
+        for i in 0..=8 {
+            let a = (a0 + i as f32 * 90.0 / 8.0).to_radians();
+            pts.push(centro + vec2(a.cos(), a.sin()) * raio);
+        }
+    }
+    let cor = |q: Pos2, a: f32| {
+        let t = (((q.x - r.min.x) / r.width() + (q.y - r.min.y) / r.height()) / 2.0).clamp(0.0, 1.0);
+        let c = egui::lerp(egui::Rgba::from(c0)..=egui::Rgba::from(c1), t);
+        Color32::from(c).gamma_multiply(a)
+    };
+    let mut m = egui::Mesh::default();
+    m.colored_vertex(r.center(), cor(r.center(), alfa));
+    let n = pts.len() as u32;
+    for q in &pts {
+        m.colored_vertex(*q, cor(*q, alfa));
+    }
+    // borda suave de 1 px para nao serrilhar
+    for q in &pts {
+        let d = (*q - r.center()).normalized();
+        m.colored_vertex(*q + d * 1.0, Color32::TRANSPARENT);
+    }
+    for i in 0..n {
+        let j = (i + 1) % n;
+        m.add_triangle(0, 1 + i, 1 + j);
+        m.add_triangle(1 + i, 1 + n + i, 1 + n + j);
+        m.add_triangle(1 + i, 1 + n + j, 1 + j);
+    }
+    p.add(m);
+}
+
+/// Botao principal: gradiente rosa->laranja com brilho rosa em volta.
+fn botao_principal(ui: &mut egui::Ui, texto: &str, ativo: bool) -> egui::Response {
+    let galley = ui.painter().layout_no_wrap(texto.into(), FontId::new(16.0, FontFamily::Name("semi".into())), Color32::WHITE);
+    let tam = vec2((galley.size().x + 36.0).max(210.0), 48.0);
+    let (r, resp) = ui.allocate_exact_size(tam, if ativo { Sense::click() } else { Sense::hover() });
+    let p = ui.painter();
+    let alfa = if !ativo { 0.35 } else if resp.hovered() { 0.88 } else { 1.0 };
+    if ativo {
+        for k in 1..=7 {
+            let e = k as f32 * 2.6;
+            p.rect_filled(r.expand(e), 10.0 + e, Color32::from_rgba_unmultiplied(0xFF, 0x2A, 0x6D, (26 - k * 3) as u8));
+        }
+    }
+    ret_gradiente(p, r, 10.0, ROSA, LARANJA, alfa);
+    p.galley(r.center() - galley.size() / 2.0, galley, Color32::WHITE);
+    if ativo { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
+}
+
+fn botao(ui: &mut egui::Ui, texto: &str, ativo: bool) -> bool {
+    let b = egui::Button::new(RichText::new(texto).size(15.0)).min_size(vec2(170.0, 44.0)).corner_radius(10);
+    ui.add_enabled(ativo, b).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+/// "RUNTIME XBOX" em gradiente dourado->laranja->rosa, com brilho rosa.
+fn titulo(ui: &mut egui::Ui) {
+    let fonte = FontId::new(34.0, FontFamily::Name("black".into()));
+    let txt = "RUNTIME XBOX";
+    let n = txt.chars().count() as f32;
+    let mut job = egui::text::LayoutJob::default();
+    let paradas = [(0.0, OURO), (0.5, LARANJA), (1.0, ROSA)];
+    for (i, ch) in txt.chars().enumerate() {
+        let t = i as f32 / (n - 1.0);
+        let (a, b) = if t <= 0.5 { (paradas[0], paradas[1]) } else { (paradas[1], paradas[2]) };
+        let k = (t - a.0) / (b.0 - a.0);
+        let c = Color32::from(egui::lerp(egui::Rgba::from(a.1)..=egui::Rgba::from(b.1), k));
+        job.append(&ch.to_string(), 0.0, egui::TextFormat { font_id: fonte.clone(), color: c, ..Default::default() });
+    }
+    let g = ui.painter().layout_job(job);
+    let sombra = ui.painter().layout_no_wrap(txt.into(), fonte, Color32::from_rgba_unmultiplied(0xFF, 0x2A, 0x6D, 255));
+    let (r, _) = ui.allocate_exact_size(g.size(), Sense::hover());
+    let p = ui.painter();
+    for raio in [6.0f32, 4.0, 2.5] {
+        for i in 0..12 {
+            let a = i as f32 / 12.0 * std::f32::consts::TAU;
+            p.galley_with_override_text_color(r.min + vec2(a.cos(), a.sin()) * raio, sombra.clone(), Color32::from_rgba_unmultiplied(0xFF, 0x2A, 0x6D, 9));
+        }
+    }
+    p.galley(r.min, g, Color32::WHITE);
+}
+
+fn estrela_pts(c: Pos2, tam: f32) -> Vec<Pos2> {
+    // mesma estrela de 24x24 do Painel
+    let d = [(12.0, 1.0), (15.1, 8.3), (23.0, 9.0), (17.0, 14.2), (18.8, 22.0), (12.0, 17.9), (5.2, 22.0), (7.0, 14.2), (1.0, 9.0), (8.9, 8.3)];
+    d.iter().map(|(x, y)| c + vec2(x - 12.0, y - 11.5) * (tam / 22.0)).collect()
+}
+
+// ---------- dados ----------
+
+fn num(s: &str) -> Option<f64> {
+    s.trim().replace(',', ".").parse().ok()
+}
+
+fn media(v: impl Iterator<Item = f64>) -> Option<f64> {
+    let v: Vec<f64> = v.collect();
+    (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64)
+}
+
+fn fmt1(v: Option<f64>) -> String {
+    v.map(|x| format!("{x:.1}").replace('.', ",")).unwrap_or_else(|| "-".into())
+}
+
+struct Resumo {
+    port: String,
+    partidas: usize,
+    fps: Option<f64>,
+    low: Option<f64>,
+    tela: Option<f64>,
+    minutos: f64,
+    ultima: String,
+}
+
+fn resumo(h: &[&fps::Partida], port: &str) -> Resumo {
+    Resumo {
+        port: port.into(),
+        partidas: h.len(),
+        fps: media(h.iter().filter_map(|x| num(&x.media))),
+        low: media(h.iter().filter_map(|x| num(&x.low))),
+        tela: media(h.iter().filter_map(|x| num(&x.tela))),
+        minutos: h.iter().filter_map(|x| num(&x.minutos)).sum(),
+        ultima: h.last().map(|x| x.data.clone()).unwrap_or_default(),
+    }
+}
+
+impl App {
+    fn partidas_do(&self, port: &Port) -> Vec<&fps::Partida> {
+        self.historico.iter().filter(|h| h.fork.eq_ignore_ascii_case(&port.id) || h.fork.eq_ignore_ascii_case(&port.nome)).collect()
+    }
+}
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if !self.icone_ok {
             self.icone_ok = aplicar_icone();
         }
-        ctx.request_repaint_after(Duration::from_millis(500));
+        if self.cena.is_none() {
+            self.cena = Some(Cena::nova(&ctx));
+        }
         if self.lido_hist.elapsed() > Duration::from_secs(10) {
             self.historico = fps::historico(&self.raiz);
             self.lido_hist = Instant::now();
+        }
+        if let Some(m) = self.escolha_jogo.lock().unwrap().take() {
+            self.aviso = m;
         }
         let (ocupado, jogando, novo, erro, status) = {
             let g = self.p.lock().unwrap();
             (g.ocupado.clone(), g.jogando.clone(), g.launcher_novo.clone(), g.erro.clone(), g.status.clone())
         };
+        // anima a cena (~20 qps) so com a janela a vista
+        ctx.request_repaint_after(Duration::from_millis(if jogando.is_some() { 1000 } else { 50 }));
 
-        egui::Panel::top("topo").frame(egui::Frame::new().fill(FUNDO).inner_margin(14)).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("RUNTIME XBOX").size(28.0).strong().color(ROSA));
-                ui.label(RichText::new("ports de GTA VI, compilados do codigo-fonte").color(SUAVE));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new(format!("v{} · {}", env!("CARGO_PKG_VERSION"), autoatualiza::COMMIT)).color(SUAVE));
-                });
-            });
-            if let Some(c) = &novo {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("Launcher atualizado para {c}.")).color(LARANJA));
-                    if ui.add_enabled(jogando.is_none(), egui::Button::new("Reiniciar agora")).clicked() {
-                        reiniciar();
-                    }
-                });
+        let tela = ui.max_rect();
+        let t = self.inicio.elapsed().as_secs_f32();
+        if let Some(c) = &self.cena {
+            c.desenhar(ui.painter(), tela, t);
+        }
+
+        let inner = Rect::from_min_max(tela.min + vec2(28.0, 22.0), tela.max - vec2(28.0, 16.0));
+        let cab = Rect::from_min_size(inner.min, vec2(inner.width(), 70.0));
+        let abas = Rect::from_min_size(pos2(inner.min.x, cab.max.y + 8.0), vec2(inner.width(), 46.0));
+        let rod = Rect::from_min_max(pos2(inner.min.x, inner.max.y - 26.0), inner.max);
+        let corpo = Rect::from_min_max(pos2(inner.min.x, abas.max.y + 14.0), pos2(inner.max.x, rod.min.y - 10.0));
+
+        ui.scope_builder(egui::UiBuilder::new().max_rect(cab), |ui| self.cabecalho(ui, &status, novo.as_deref(), jogando.is_some()));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(abas), |ui| self.barra_abas(ui));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(corpo), |ui| match self.aba {
+            Aba::Jogar => {
+                self.compartilhar.ocultar();
+                self.aba_jogar(ui, &ctx, &status, ocupado.as_deref(), jogando.as_deref());
             }
-            if let Some(e) = &erro {
-                ui.label(RichText::new(e).color(Color32::from_rgb(255, 120, 120)));
+            Aba::Desempenho => {
+                self.compartilhar.ocultar();
+                self.aba_desempenho(ui);
+            }
+            Aba::Manutencao => {
+                self.compartilhar.ocultar();
+                self.aba_manutencao(ui, ocupado.as_deref(), jogando.as_deref());
+            }
+            Aba::Compartilhar => {
+                cartao(ui, 24.0, |ui| self.compartilhar.mostrar(ui));
+            }
+            Aba::Ajuda => {
+                self.compartilhar.ocultar();
+                self.aba_ajuda(ui);
             }
         });
-
-        egui::Panel::bottom("log").resizable(true).default_size(170.0).frame(egui::Frame::new().fill(CARTAO).inner_margin(8)).show(ui, |ui| {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rod), |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Registro").strong());
                 if let Some(o) = &ocupado {
                     ui.spinner();
-                    ui.label(RichText::new(o).color(LARANJA));
+                    ui.label(RichText::new(o).size(13.0).color(LARANJA));
+                } else if let Some(e) = &erro {
+                    ui.label(RichText::new(e).size(13.0).color(ERRO));
+                } else if !self.aviso.is_empty() {
+                    ui.label(RichText::new(&self.aviso).size(13.0).color(LARANJA));
+                } else if let Some(l) = util::linhas_log().last() {
+                    ui.label(RichText::new(l).size(13.0).color(SUAVE));
                 }
             });
-            egui::ScrollArea::vertical().stick_to_bottom(true).auto_shrink([false, false]).show(ui, |ui| {
-                for l in util::linhas_log() {
-                    ui.label(RichText::new(l).monospace().size(12.0).color(SUAVE));
-                }
-            });
-        });
-
-        egui::Panel::left("ports").exact_size(330.0).frame(egui::Frame::new().fill(FUNDO).inner_margin(12)).show(ui, |ui| {
-            ui.label(RichText::new("PORTS").strong().color(SUAVE));
-            ui.add_space(6.0);
-            for port in self.cfg.ativos() {
-                let escolhido = self.sel == port.id;
-                let fill = if escolhido { Color32::from_rgb(60, 24, 80) } else { CARTAO };
-                let r = egui::Frame::new()
-                    .fill(fill)
-                    .corner_radius(8)
-                    .stroke(egui::Stroke::new(1.0, if escolhido { ROSA } else { Color32::from_rgb(70, 40, 90) }))
-                    .inner_margin(10)
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.label(RichText::new(&port.nome).size(18.0).strong());
-                        ui.label(RichText::new(port.repo.trim_start_matches("https://github.com/").trim_end_matches(".git")).size(12.0).color(SUAVE));
-                        let st = status.get(&port.id).cloned().unwrap_or_default();
-                        let cor = if st.starts_with("falhou") { Color32::from_rgb(255, 120, 120) } else if st.starts_with("ATUALIZADO") { LARANJA } else { SUAVE };
-                        ui.label(RichText::new(st).size(12.0).color(cor));
-                    })
-                    .response
-                    .interact(egui::Sense::click());
-                if r.clicked() {
-                    self.sel = port.id.clone();
-                }
-                ui.add_space(6.0);
-            }
-            ui.add_space(10.0);
-            let escolhido = self.sel == TELA_COMPARTILHAR;
-            let r = egui::Frame::new()
-                .fill(if escolhido { Color32::from_rgb(60, 24, 80) } else { CARTAO })
-                .corner_radius(8)
-                .stroke(egui::Stroke::new(1.0, if escolhido { LARANJA } else { Color32::from_rgb(70, 40, 90) }))
-                .inner_margin(10)
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.label(RichText::new("Compartilhar com outro PC").size(16.0).strong().color(LARANJA));
-                    ui.label(RichText::new("levar ou receber o jogo pela internet").size(12.0).color(SUAVE));
-                })
-                .response
-                .interact(egui::Sense::click());
-            if r.clicked() {
-                self.sel = TELA_COMPARTILHAR.into();
-            }
-        });
-
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(FUNDO).inner_margin(16)).show(ui, |ui| {
-            if self.sel == TELA_COMPARTILHAR {
-                self.compartilhar.mostrar(ui);
-                return;
-            }
-            self.compartilhar.ocultar();
-            let Some(port) = self.cfg.port(&self.sel).cloned() else {
-                ui.label("Nenhum port ativo na config.");
-                return;
-            };
-            let construindo = ocupado.as_deref().is_some_and(|o| o.contains(&port.nome));
-            ui.label(RichText::new(&port.nome).size(34.0).strong());
-            ui.label(RichText::new(format!("Instalado: {}", ports::descricao_instalada(&self.raiz, &port))).color(SUAVE));
-            ui.add_space(12.0);
-            let pode = jogando.is_none() && !construindo && port.exe_instalado(&self.raiz).is_file();
-            let botao = egui::Button::new(RichText::new(if jogando.is_some() { "JOGANDO..." } else { "JOGAR" }).size(30.0).strong().color(Color32::WHITE))
-                .fill(ROSA)
-                .corner_radius(10)
-                .min_size(Vec2::new(280.0, 64.0));
-            if ui.add_enabled(pode, botao).clicked() {
-                self.jogar(&ctx, port.clone());
-            }
-            if construindo {
-                ui.label(RichText::new("Compilando este port: o Jogar libera quando terminar.").color(LARANJA));
-            }
-            ui.add_space(12.0);
-            ui.horizontal_wrapped(|ui| {
-                let livre = ocupado.is_none() && jogando.is_none();
-                if ui.add_enabled(livre, egui::Button::new("Verificar atualizacoes")).clicked() {
-                    self.rodar(None, false);
-                }
-                if ui.add_enabled(livre, egui::Button::new("Recompilar este port")).clicked() {
-                    self.rodar(Some(port.id.clone()), true);
-                }
-                if ui.button("Pasta do port").clicked() {
-                    abrir_pasta(&port.bin(&self.raiz));
-                }
-                if ui.button("Configuracao").clicked() {
-                    abrir_pasta(&self.raiz.config());
-                }
-                if ui.button("Token do GitHub").clicked() {
-                    self.mostrar_token = !self.mostrar_token;
-                }
-                if ui.button("Criar atalhos").clicked() {
-                    self.aviso = criar_atalhos().unwrap_or_else(|e| format!("atalhos: {e}"));
-                }
-            });
-            if self.mostrar_token {
-                ui.add_space(6.0);
-                ui.label(RichText::new(format!(
-                    "Token fine-grained SO-LEITURA (Contents: Read) do repositorio do launcher. Fica no Gerenciador de Credenciais ({}). {}",
-                    cofre::ALVO,
-                    if cofre::ler().is_some() { "Ja existe um guardado." } else { "Nenhum guardado ainda." }
-                )).size(12.0).color(SUAVE));
-                ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.token).password(true).desired_width(360.0));
-                    if ui.button("Guardar").clicked() {
-                        self.aviso = match cofre::gravar(&self.token) {
-                            Ok(()) => "Token guardado no Cofre do Windows.".into(),
-                            Err(e) => e,
-                        };
-                        self.token.clear();
-                        self.mostrar_token = false;
-                    }
-                    if ui.button("Apagar").clicked() {
-                        cofre::apagar();
-                        self.aviso = "Token removido do Cofre.".into();
-                    }
-                });
-            }
-            if !self.aviso.is_empty() {
-                ui.label(RichText::new(&self.aviso).color(LARANJA));
-            }
-            ui.add_space(14.0);
-            ui.label(RichText::new("DESEMPENHO (dados\\fps\\historico.csv)").strong().color(SUAVE));
-            let meus: Vec<&fps::Partida> = self
-                .historico
-                .iter()
-                .filter(|h| h.fork.eq_ignore_ascii_case(&port.id) || h.fork.eq_ignore_ascii_case(&port.nome))
-                .collect();
-            if meus.is_empty() {
-                ui.label(RichText::new("Nenhuma partida medida ainda com este port.").color(SUAVE));
-            } else {
-                egui::Grid::new("fps").striped(true).spacing([18.0, 4.0]).show(ui, |ui| {
-                    for c in ["data", "min", "fps medio", "1% low", "na tela", "obs"] {
-                        ui.label(RichText::new(c).strong());
-                    }
-                    ui.end_row();
-                    for h in meus.iter().rev().take(10) {
-                        ui.label(&h.data);
-                        ui.label(&h.minutos);
-                        ui.label(RichText::new(&h.media).color(ROSA).strong());
-                        ui.label(&h.low);
-                        ui.label(&h.tela);
-                        ui.label(RichText::new(&h.perfil).size(12.0).color(SUAVE));
-                        ui.end_row();
-                    }
-                });
-            }
         });
     }
 }
 
 impl App {
+    fn cabecalho(&mut self, ui: &mut egui::Ui, status: &std::collections::BTreeMap<String, String>, novo: Option<&str>, jogando: bool) {
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    titulo(ui);
+                    ui.add_space(8.0);
+                    self.estrelas(ui, status);
+                    if let Some(c) = novo {
+                        ui.add_space(8.0);
+                        let b = egui::Button::new(RichText::new(format!("Launcher atualizado ({c}): reiniciar")).size(13.0).color(Color32::BLACK)).fill(OURO);
+                        if ui.add_enabled(!jogando, b).clicked() {
+                            reiniciar();
+                        }
+                    }
+                });
+                let jogo = self.cfg.jogo(&self.raiz);
+                let txt = match &jogo {
+                    Some(j) if j.is_file() => format!("Jogo: {}", j.display()),
+                    _ => "Jogo não encontrado: clique em \"Escolher jogo...\" e selecione o game_scarlett_master.exe".into(),
+                };
+                ui.label(RichText::new(txt).size(13.0).color(SUAVE));
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if botao(ui, "Escolher jogo...", true) {
+                    self.escolher_jogo();
+                }
+                ui.label(RichText::new(format!("v{} · {}", env!("CARGO_PKG_VERSION"), autoatualiza::COMMIT)).size(12.0).color(CINZA));
+            });
+        });
+    }
+
+    /// Seis estrelas de "procurado": acesas = ports atualizados nesta abertura. Mouse em cima acende em sequencia.
+    fn estrelas(&mut self, ui: &mut egui::Ui, status: &std::collections::BTreeMap<String, String>) {
+        let nivel = status.values().filter(|s| s.starts_with("ATUALIZADO")).count().min(6);
+        let tam = vec2(6.0 * 22.0 + 18.0, 34.0);
+        let (r, resp) = ui.allocate_exact_size(tam, Sense::hover());
+        let p = ui.painter();
+        p.rect(r, 8.0, branco(0x14), Stroke::new(1.0, branco(0x33)), egui::StrokeKind::Inside);
+        let agora = Instant::now();
+        if resp.hovered() {
+            if self.hover_estrelas.is_none() {
+                self.hover_estrelas = Some(agora);
+            }
+        } else {
+            self.hover_estrelas = None;
+        }
+        let passo = self.hover_estrelas.map(|t0| (agora - t0).as_secs_f32() / 0.11);
+        for i in 0..6 {
+            let c = pos2(r.min.x + 9.0 + 11.0 + i as f32 * 22.0, r.center().y);
+            let (acesa, escala) = match passo {
+                Some(s) => {
+                    let k = s - (i + 1) as f32;
+                    (k >= 0.0, if (0.0..2.4).contains(&k) { 1.45 - 0.45 * (k / 2.4) } else { 1.0 })
+                }
+                None => (i < nivel, 1.0),
+            };
+            let pts = estrela_pts(c, 17.0 * escala);
+            if acesa {
+                p.circle_filled(c, 9.0 * escala, Color32::from_rgba_unmultiplied(0xFF, 0xD1, 0x66, 40));
+                p.add(egui::Shape::closed_line(pts.clone(), Stroke::new(1.2, OURO)));
+                // estrela cheia: leque a partir do centro
+                let mut m = egui::Mesh::default();
+                m.colored_vertex(c, OURO);
+                for q in &pts {
+                    m.colored_vertex(*q, OURO);
+                }
+                for k in 0..pts.len() as u32 {
+                    m.add_triangle(0, 1 + k, 1 + (k + 1) % pts.len() as u32);
+                }
+                p.add(m);
+            } else {
+                p.add(egui::Shape::closed_line(pts, Stroke::new(1.2, branco(0x99))));
+            }
+        }
+        resp.on_hover_text(if nivel > 0 {
+            format!("Nivel de procurado: {nivel} port(s) atualizado(s) e compilado(s) nesta abertura.")
+        } else {
+            "Nivel de procurado: tudo em dia.".into()
+        });
+    }
+
+    fn barra_abas(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            for (a, nome) in [
+                (Aba::Jogar, "Jogar"),
+                (Aba::Desempenho, "Desempenho"),
+                (Aba::Manutencao, "Manutenção"),
+                (Aba::Compartilhar, "Compartilhar com outro PC"),
+                (Aba::Ajuda, "Como usar"),
+            ] {
+                let g = ui.painter().layout_no_wrap(nome.into(), FontId::proportional(17.0), TEXTO);
+                let (r, resp) = ui.allocate_exact_size(g.size() + vec2(36.0, 18.0), Sense::click());
+                let fundo = if self.aba == a {
+                    Color32::from_rgba_unmultiplied(0xFF, 0x2A, 0x6D, 0x33)
+                } else if resp.hovered() {
+                    branco(0x10)
+                } else {
+                    Color32::TRANSPARENT
+                };
+                ui.painter().rect_filled(r, 10.0, fundo);
+                ui.painter().galley(r.center() - g.size() / 2.0, g, TEXTO);
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    self.aba = a;
+                }
+                ui.add_space(-4.0);
+            }
+        });
+    }
+
+    fn aba_jogar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, status: &std::collections::BTreeMap<String, String>, ocupado: Option<&str>, jogando: Option<&str>) {
+        let r = ui.max_rect();
+        let esq = Rect::from_min_size(r.min, vec2(360.0, r.height()));
+        let dir = Rect::from_min_max(pos2(esq.max.x + 16.0, r.min.y), r.max);
+
+        ui.scope_builder(egui::UiBuilder::new().max_rect(esq), |ui| {
+            egui::Frame::new().fill(cartao_fill()).stroke(Stroke::new(1.0, borda())).corner_radius(14).inner_margin(egui::Margin { left: 8, right: 8, top: 16, bottom: 10 }).show(ui, |ui| {
+                ui.set_min_size(ui.available_size());
+                ui.horizontal(|ui| {
+                    ui.add_space(10.0);
+                    rotulo(ui, "PORTS");
+                });
+                ui.add_space(4.0);
+                let ports: Vec<Port> = self.cfg.ativos().cloned().collect();
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    for port in &ports {
+                        let partidas = self.partidas_do(port);
+                        let fps_txt = media(partidas.iter().filter_map(|x| num(&x.media))).map(|v| format!("{v:.0} fps")).unwrap_or_default();
+                        let st = status.get(&port.id).cloned().unwrap_or_default();
+                        let resumo_txt = if partidas.is_empty() { st.clone() } else { format!("{} · {} partida(s)", st, partidas.len()) };
+                        let escolhido = self.sel == port.id;
+                        let largura = ui.available_width();
+                        let (rr, resp) = ui.allocate_exact_size(vec2(largura, 62.0), Sense::click());
+                        let fundo = if escolhido {
+                            Color32::from_rgb(0x23, 0x29, 0x35)
+                        } else if resp.hovered() {
+                            Color32::from_rgb(0x1B, 0x1F, 0x27)
+                        } else {
+                            Color32::TRANSPARENT
+                        };
+                        let p = ui.painter();
+                        p.rect_filled(rr, 10.0, fundo);
+                        let marca = if self.cfg.port_padrao == port.id { "★" } else { "" };
+                        let mut x = rr.min.x + 14.0;
+                        if !marca.is_empty() {
+                            let g = p.layout_no_wrap(marca.into(), FontId::proportional(15.0), LARANJA);
+                            p.galley(pos2(x, rr.min.y + 11.0), g.clone(), LARANJA);
+                            x += g.size().x + 6.0;
+                        }
+                        p.text(pos2(x, rr.min.y + 11.0), egui::Align2::LEFT_TOP, &port.nome, FontId::new(15.5, FontFamily::Name("semi".into())), TEXTO2);
+                        let cor_res = if st.starts_with("falhou") { ERRO } else if st.starts_with("ATUALIZADO") { LARANJA } else { CINZA };
+                        let largura_fps = if fps_txt.is_empty() { 0.0 } else { 80.0 };
+                        let gres = p.layout(resumo_txt, FontId::proportional(12.0), cor_res, rr.width() - 28.0 - largura_fps);
+                        let gres = if gres.rows.len() > 1 {
+                            let mut job = egui::text::LayoutJob::simple_singleline(st.clone(), FontId::proportional(12.0), cor_res);
+                            job.wrap = egui::text::TextWrapping::truncate_at_width(rr.width() - 28.0 - largura_fps);
+                            p.layout_job(job)
+                        } else {
+                            gres
+                        };
+                        p.galley(pos2(rr.min.x + 14.0, rr.min.y + 35.0), gres, cor_res);
+                        if !fps_txt.is_empty() {
+                            p.text(pos2(rr.max.x - 14.0, rr.center().y), egui::Align2::RIGHT_CENTER, fps_txt, FontId::new(17.0, FontFamily::Name("semi".into())), LARANJA);
+                        }
+                        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            self.sel = port.id.clone();
+                        }
+                        ui.add_space(-4.0);
+                    }
+                    if ports.is_empty() {
+                        ui.label(RichText::new("Nenhum port ativo na config.").color(SUAVE));
+                    }
+                });
+            });
+        });
+
+        ui.scope_builder(egui::UiBuilder::new().max_rect(dir), |ui| {
+            cartao(ui, 28.0, |ui| {
+                let Some(port) = self.cfg.port(&self.sel).cloned() else {
+                    ui.label(RichText::new("Escolha um port a esquerda.").color(SUAVE));
+                    return;
+                };
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    ui.label(semi(&port.nome, 28.0).color(TEXTO));
+                    ui.label(RichText::new(&port.repo).size(12.0).color(SUAVE));
+                    ui.add_space(18.0);
+
+                    let partidas = self.partidas_do(&port);
+                    let rs = resumo(&partidas, &port.id);
+                    let largura = (ui.available_width() - 20.0) / 3.0;
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        for (nome, valor, cor) in [
+                            ("FPS MÉDIO", fmt1(rs.fps), LARANJA),
+                            ("1% LOW (ENGASGOS)", fmt1(rs.low), TEXTO),
+                            ("PARTIDAS MEDIDAS", rs.partidas.to_string(), TEXTO),
+                        ] {
+                            egui::Frame::new().fill(branco(0x1F)).corner_radius(12).inner_margin(egui::Margin::symmetric(18, 14)).show(ui, |ui| {
+                                ui.set_width(largura - 36.0);
+                                ui.set_min_height(80.0);
+                                ui.vertical(|ui| {
+                                    rotulo(ui, nome);
+                                    ui.label(semi(valor, 34.0).color(cor));
+                                });
+                            });
+                        }
+                    });
+                    ui.add_space(22.0);
+
+                    let st = status.get(&port.id).cloned().unwrap_or_default();
+                    let construindo = ocupado.is_some_and(|o| o.contains(&port.nome));
+                    egui::Grid::new("info").num_columns(2).min_col_width(150.0).spacing([10.0, 10.0]).show(ui, |ui| {
+                        for (k, v, cor) in [
+                            ("Atualização", if construindo { "compilando agora...".to_string() } else { st }, TEXTO2),
+                            ("Compilado", ports::descricao_instalada(&self.raiz, &port), TEXTO2),
+                            ("Patches", if port.patches.is_empty() { "nenhum".into() } else { port.patches.join(", ") }, TEXTO2),
+                            ("Lançador", lancador(&port), SUAVE),
+                        ] {
+                            ui.label(RichText::new(k).color(SUAVE));
+                            ui.add(egui::Label::new(RichText::new(v).color(cor)).wrap());
+                            ui.end_row();
+                        }
+                    });
+                    ui.add_space(22.0);
+
+                    let pode = jogando.is_none() && !construindo && port.exe_instalado(&self.raiz).is_file();
+                    let livre = ocupado.is_none() && jogando.is_none();
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(12.0, 12.0);
+                        let rot = if jogando.is_some() { "Jogando..." } else { "▶  Jogar" };
+                        if botao_principal(ui, rot, pode).clicked() {
+                            self.jogar(ctx, port.clone());
+                        }
+                        ui.add_space(6.0);
+                        if botao(ui, "Verificar atualizações", livre) {
+                            self.rodar(Some(port.id.clone()), false);
+                        }
+                        if botao(ui, "Recompilar", livre) {
+                            self.rodar(Some(port.id.clone()), true);
+                        }
+                    });
+                    if construindo {
+                        ui.label(RichText::new("Compilando este port: o Jogar libera quando terminar.").color(LARANJA));
+                    }
+                    ui.add_space(14.0);
+                    egui::Frame::new()
+                        .fill(Color32::from_rgba_unmultiplied(0x0B, 0x04, 0x18, 0x59))
+                        .stroke(Stroke::new(1.0, borda()))
+                        .corner_radius(12)
+                        .inner_margin(egui::Margin::symmetric(16, 12))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            rotulo(ui, "GRÁFICOS E TELA (config\\launcher.toml)");
+                            ui.add_space(4.0);
+                            ui.horizontal_wrapped(|ui| {
+                                for (k, v) in graficos(&port) {
+                                    egui::Frame::new().fill(branco(0x14)).corner_radius(8).inner_margin(egui::Margin::symmetric(10, 5)).show(ui, |ui| {
+                                        ui.label(RichText::new(k).size(12.0).color(SUAVE));
+                                        ui.label(RichText::new(v).size(13.0).color(TEXTO));
+                                    });
+                                }
+                            });
+                            ui.add_space(4.0);
+                            ui.label(RichText::new("Sempre: tela cheia, cursor some ao jogar no controle (volta ao mexer o mouse) e tela acordada. O fps de cada partida é medido sozinho.").size(12.0).color(SUAVE));
+                        });
+                });
+            });
+        });
+    }
+
+    fn aba_desempenho(&mut self, ui: &mut egui::Ui) {
+        let r = ui.max_rect();
+        let alto = (r.height() * 0.42).clamp(160.0, 320.0);
+        let cima = Rect::from_min_size(r.min, vec2(r.width(), alto));
+        let baixo = Rect::from_min_max(pos2(r.min.x, cima.max.y + 16.0), r.max);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(cima), |ui| {
+            cartao(ui, 18.0, |ui| {
+                rotulo(ui, "MÉDIA POR PORT (PresentMon, sem o 1º minuto de carregamento)");
+                ui.add_space(4.0);
+                let mut res: Vec<Resumo> = Vec::new();
+                let mut forks: Vec<String> = self.historico.iter().map(|h| h.fork.clone()).collect();
+                forks.sort();
+                forks.dedup();
+                for f in forks {
+                    let h: Vec<&fps::Partida> = self.historico.iter().filter(|x| x.fork == f).collect();
+                    res.push(resumo(&h, &f));
+                }
+                egui::ScrollArea::vertical().id_salt("resumo").auto_shrink([false, false]).show(ui, |ui| {
+                    tabela(
+                        ui,
+                        "t-resumo",
+                        &["PORT", "PARTIDAS", "FPS MÉDIO", "1% LOW", "NA TELA (FG)", "MINUTOS", "ÚLTIMA"],
+                        res.iter()
+                            .map(|x| vec![x.port.clone(), x.partidas.to_string(), fmt1(x.fps), fmt1(x.low), fmt1(x.tela), format!("{:.0}", x.minutos), x.ultima.clone()])
+                            .collect(),
+                        2,
+                    );
+                });
+            });
+        });
+        ui.scope_builder(egui::UiBuilder::new().max_rect(baixo), |ui| {
+            cartao(ui, 18.0, |ui| {
+                rotulo(ui, "ÚLTIMAS PARTIDAS");
+                ui.add_space(4.0);
+                egui::ScrollArea::vertical().id_salt("partidas").auto_shrink([false, false]).show(ui, |ui| {
+                    tabela(
+                        ui,
+                        "t-partidas",
+                        &["DATA", "PORT", "MODO", "MIN", "FPS", "1% LOW", "TELA"],
+                        self.historico
+                            .iter()
+                            .rev()
+                            .take(60)
+                            .map(|h| vec![h.data.clone(), h.fork.clone(), h.perfil.clone(), h.minutos.clone(), h.media.clone(), h.low.clone(), h.tela.clone()])
+                            .collect(),
+                        4,
+                    );
+                });
+            });
+        });
+    }
+
+    fn aba_manutencao(&mut self, ui: &mut egui::Ui, ocupado: Option<&str>, jogando: Option<&str>) {
+        cartao(ui, 24.0, |ui| {
+            let livre = ocupado.is_none() && jogando.is_none();
+            let port = self.cfg.port(&self.sel).cloned();
+            rotulo(ui, &format!("PORT SELECIONADO{}", port.as_ref().map(|p| format!(" ({})", p.nome)).unwrap_or_default()));
+            ui.horizontal_wrapped(|ui| {
+                if let Some(port) = &port {
+                    if botao(ui, "Atualizar e compilar", livre) {
+                        self.rodar(Some(port.id.clone()), false);
+                    }
+                    if botao(ui, "Recompilar mesmo em dia", livre) {
+                        self.rodar(Some(port.id.clone()), true);
+                    }
+                    if botao(ui, "Abrir pasta do port", true) {
+                        abrir_pasta(&port.bin(&self.raiz));
+                    }
+                    if botao(ui, "Código-fonte", true) {
+                        abrir_pasta(&port.fonte(&self.raiz));
+                    }
+                }
+            });
+            rotulo(ui, "TODOS");
+            ui.horizontal_wrapped(|ui| {
+                if botao(ui, "Verificar atualizações", livre) {
+                    self.rodar(None, false);
+                }
+            });
+            rotulo(ui, "PASTAS");
+            ui.horizontal_wrapped(|ui| {
+                let jogo = self.cfg.jogo(&self.raiz).and_then(|j| j.parent().map(|p| p.to_path_buf()));
+                if botao(ui, "Jogo", jogo.is_some()) {
+                    abrir_pasta(jogo.as_ref().unwrap());
+                }
+                for (nome, rel) in [
+                    ("Ports", "fontes"),
+                    ("Saves", r"dados\saves"),
+                    ("Medições de fps", r"dados\fps"),
+                    ("Backups", "dados"),
+                    ("Configuração", "config"),
+                    ("Runtime Xbox", ""),
+                ] {
+                    if botao(ui, nome, true) {
+                        abrir_pasta(&self.raiz.0.join(rel));
+                    }
+                }
+            });
+            rotulo(ui, "LAUNCHER");
+            ui.horizontal_wrapped(|ui| {
+                if botao(ui, "Criar atalhos", true) {
+                    self.aviso = criar_atalhos().unwrap_or_else(|e| format!("atalhos: {e}"));
+                }
+                ui.label(RichText::new(format!(
+                    "Token do GitHub (só leitura, para se atualizar): {}",
+                    if cofre::ler().is_some() { "guardado no Cofre" } else { "nenhum" }
+                )).color(SUAVE));
+                ui.add(egui::TextEdit::singleline(&mut self.token).password(true).hint_text("colar token").desired_width(260.0));
+                if ui.add_enabled(!self.token.trim().is_empty(), egui::Button::new("Guardar").min_size(vec2(90.0, 36.0))).clicked() {
+                    self.aviso = match cofre::gravar(&self.token) {
+                        Ok(()) => "Token guardado no Cofre do Windows.".into(),
+                        Err(e) => e,
+                    };
+                    self.token.clear();
+                }
+                if ui.add(egui::Button::new("Apagar").min_size(vec2(90.0, 36.0))).clicked() {
+                    cofre::apagar();
+                    self.aviso = "Token removido do Cofre.".into();
+                }
+            });
+            ui.add_space(8.0);
+            egui::Frame::new().fill(Color32::from_rgba_unmultiplied(0x0B, 0x04, 0x18, 0x59)).corner_radius(10).inner_margin(14).show(ui, |ui| {
+                ui.set_min_size(ui.available_size());
+                egui::ScrollArea::vertical().stick_to_bottom(true).auto_shrink([false, false]).show(ui, |ui| {
+                    for l in util::linhas_log() {
+                        ui.label(RichText::new(l).monospace().size(12.0).color(SUAVE));
+                    }
+                });
+            });
+        });
+    }
+
+    fn aba_ajuda(&mut self, ui: &mut egui::Ui) {
+        cartao(ui, 28.0, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                for (t, linhas) in [
+                    ("Jogar", vec![
+                        "Escolha o port à esquerda e clique em ▶ Jogar. O jogo abre em tela cheia.",
+                        "No controle, o cursor some sozinho; mexa o mouse e ele volta. A tela não apaga enquanto joga.",
+                        "Os saves são copiados antes e depois de cada partida (backup em dados\\backup-saves).",
+                        "Depois de cada build nova o jogo aquece ~84 mil pipelines na primeira abertura: é normal demorar.",
+                    ]),
+                    ("Atualizações", vec![
+                        "Ao abrir, o launcher confere cada port no repositório original, baixa o código-fonte, compila e instala.",
+                        "Se a compilação falhar, a versão anterior continua instalada. Nada de binário pronto.",
+                        "As estrelas acendem com os ports atualizados nesta abertura.",
+                    ]),
+                    ("Desempenho", vec!["Cada partida é medida com o PresentMon; a aba Desempenho mostra a média por port e as últimas partidas."]),
+                    ("Outro PC", vec!["A aba Compartilhar com outro PC leva o jogo pela internet (Syncthing), com o passo a passo na tela."]),
+                    ("Configuração", vec!["Resolução, DLSS, geração de quadros, fps e a lista de ports ficam em config\\launcher.toml (Manutenção > Configuração)."]),
+                ] {
+                    ui.label(semi(t, 18.0).color(LARANJA));
+                    for l in linhas {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new("•").color(DESTAQUE));
+                            ui.label(l);
+                        });
+                    }
+                    ui.add_space(10.0);
+                }
+            });
+        });
+    }
+
+    fn escolher_jogo(&mut self) {
+        let (saida, raiz) = (self.escolha_jogo.clone(), self.raiz.clone());
+        let usa_toml = !self.cfg.jogo.trim().is_empty();
+        std::thread::spawn(move || {
+            let script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; \
+                $d.Title = 'Escolha o game_scarlett_master.exe'; $d.Filter = 'Jogo (game_scarlett_master.exe)|game_scarlett_master.exe|Programas (*.exe)|*.exe'; \
+                if ($d.ShowDialog() -eq 'OK') { $d.FileName }";
+            let s = util::rodar(util::cmd("powershell.exe").args(["-NoProfile", "-STA", "-Command", script]));
+            let arq = s.texto.trim().to_string();
+            if arq.is_empty() {
+                return;
+            }
+            let destino = raiz.config().join("jogo-exe.txt");
+            let msg = match std::fs::write(&destino, &arq) {
+                Ok(()) if usa_toml => format!("Gravado em config\\jogo-exe.txt, mas o campo jogo do launcher.toml tem prioridade: {arq}"),
+                Ok(()) => format!("Jogo escolhido: {arq}"),
+                Err(e) => format!("Não consegui gravar {}: {e}", destino.display()),
+            };
+            util::log(&msg);
+            *saida.lock().unwrap() = Some(msg);
+        });
+    }
+
     fn rodar(&mut self, so: Option<String>, forcar: bool) {
         let (c, r, pp) = (self.cfg.clone(), self.raiz.clone(), self.p.clone());
         pp.lock().unwrap().erro = None;
         std::thread::spawn(move || crate::verificar_tudo(&c, &r, &pp, so.as_deref(), forcar, false));
     }
 
-    fn jogar(&mut self, ctx: &egui::Context, port: crate::config::Port) {
+    fn jogar(&mut self, ctx: &egui::Context, port: Port) {
         let (c, r, pp, ctx2) = (self.cfg.clone(), self.raiz.clone(), self.p.clone(), ctx.clone());
         pp.lock().unwrap().jogando = Some(port.id.clone());
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
@@ -340,6 +944,68 @@ impl App {
             ctx2.request_repaint();
         });
     }
+}
+
+/// Tabela no estilo do DataGrid antigo: cabecalho suave, linhas alternadas. `larga` = coluna mais larga.
+fn tabela(ui: &mut egui::Ui, id: &str, cab: &[&str], linhas: Vec<Vec<String>>, larga: usize) {
+    if linhas.is_empty() {
+        ui.label(RichText::new("Nenhuma partida medida ainda.").color(SUAVE));
+        return;
+    }
+    let total = ui.available_width();
+    let col = total / (cab.len() as f32 + 1.0);
+    egui::Grid::new(id).striped(true).min_col_width(col * 0.8).spacing([12.0, 6.0]).show(ui, |ui| {
+        for c in cab {
+            ui.label(RichText::new(*c).size(11.0).color(SUAVE));
+        }
+        ui.end_row();
+        for l in linhas {
+            for (i, v) in l.iter().enumerate() {
+                let cor = if cab[i].starts_with("FPS") { LARANJA } else if i == larga { TEXTO } else { TEXTO2 };
+                ui.label(RichText::new(v).size(14.0).color(cor));
+            }
+            ui.end_row();
+        }
+    });
+}
+
+/// Resumo dos ajustes de jogo do port (env do launcher.toml).
+fn graficos(port: &Port) -> Vec<(String, String)> {
+    let mut v = Vec::new();
+    let e = &port.env;
+    let pega = |k: &str| e.get(k).cloned();
+    if let Some(x) = pega("LARP_RESOLUTION").or_else(|| arg_depois(&port.args, "--res")) {
+        v.push(("Resolução".into(), x));
+    }
+    if let Some(x) = pega("LARP_DLSS").or_else(|| pega("LARP_DLSS_SCALE")).or_else(|| arg_depois(&port.args, "--dlss")) {
+        v.push(("DLSS".into(), x));
+    }
+    if let Some(x) = pega("LARP_FRAME_GEN").or_else(|| pega("LARP_FRAMEGEN")).or_else(|| arg_depois(&port.args, "--framegen")) {
+        v.push(("Geração de quadros".into(), x));
+    }
+    if let Some(x) = pega("LARP_FRAME_RATE").or_else(|| arg_depois(&port.args, "--fps")) {
+        v.push(("Limite de fps".into(), x));
+    }
+    if let Some(x) = pega("LARP_PROMPTS") {
+        v.push(("Botões".into(), x));
+    }
+    if let Some(x) = pega("LARP_PANEL_CORNER") {
+        v.push(("Painel".into(), x));
+    }
+    if pega("LARP_PERF_COMPACT").is_some_and(|x| x != "0") {
+        v.push(("Overlay".into(), "compacto".into()));
+    }
+    v.push(("Tela".into(), "cheia (borderless exato)".into()));
+    v
+}
+
+fn arg_depois(args: &[String], chave: &str) -> Option<String> {
+    args.iter().position(|a| a == chave).and_then(|i| args.get(i + 1).cloned())
+}
+
+fn lancador(port: &Port) -> String {
+    let exe = std::path::Path::new(&port.exe).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+    format!("{exe} {}", port.args.join(" "))
 }
 
 fn abrir_pasta(p: &std::path::Path) {
