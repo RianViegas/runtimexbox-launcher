@@ -3,12 +3,14 @@
 
 mod autoatualiza;
 mod cofre;
+mod compartilhar;
 mod config;
 mod deps;
 mod fps;
 mod jogar;
 mod ports;
 mod runtime;
+mod syncthing;
 mod ui;
 mod util;
 
@@ -90,7 +92,9 @@ RuntimeXbox.exe --simular       mostra o que faria num Windows novo, sem instala
 RuntimeXbox.exe --recompilar ID compila e instala o port mesmo em dia
 RuntimeXbox.exe --jogar [ID]    abre o jogo direto
 RuntimeXbox.exe --atalhos       cria os atalhos na area de trabalho e no menu Iniciar
-RuntimeXbox.exe --token         le o token do GitHub da entrada padrao e guarda no Cofre do Windows";
+RuntimeXbox.exe --token         le o token do GitHub da entrada padrao e guarda no Cofre do Windows
+RuntimeXbox.exe --syncthing-status  mostra o estado da copia do jogo entre PCs (sem a chave da API)
+RuntimeXbox.exe --baixar-syncthing  baixa o Syncthing oficial fixado e confere o sha256";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -150,6 +154,17 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        "--syncthing-status" => {
+            let i = syncthing::ler(&raiz, &mut None);
+            log(format!("syncthing: instalado {:?} rodando {} id {} pasta {} ({}){}", i.instalado, i.rodando, i.meu_id, i.caminho, i.tipo, if i.pausada { " PAUSADA" } else { "" }));
+            for p in i.progresso {
+                log(format!("syncthing: {} conectado {} {:.1}% {} de {}", p.nome, p.conectado, p.pct, syncthing::gb(p.feito), syncthing::gb(p.total)));
+            }
+        }
+        "--baixar-syncthing" => match syncthing::baixar_oficial(&raiz) {
+            Ok((e, m)) => log(format!("{m}: {}", e.display())),
+            Err(e) => log(format!("syncthing: {e}")),
+        },
         outro => {
             println!("opcao desconhecida: {outro}\n{AJUDA}");
             std::process::exit(2);

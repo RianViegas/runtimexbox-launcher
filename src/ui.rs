@@ -9,6 +9,7 @@ const LARANJA: Color32 = Color32::from_rgb(255, 170, 60);
 const FUNDO: Color32 = Color32::from_rgb(12, 6, 24);
 const CARTAO: Color32 = Color32::from_rgb(28, 14, 48);
 const SUAVE: Color32 = Color32::from_rgb(185, 166, 201);
+const TELA_COMPARTILHAR: &str = "__compartilhar";
 
 struct App {
     cfg: Config,
@@ -21,6 +22,7 @@ struct App {
     lido_hist: Instant,
     icone_ok: bool,
     aviso: String,
+    compartilhar: crate::compartilhar::Tela,
 }
 
 pub fn abrir(cfg: Config, raiz: Raiz, p: Compartilhado) {
@@ -37,6 +39,7 @@ pub fn abrir(cfg: Config, raiz: Raiz, p: Compartilhado) {
         std::thread::spawn(move || crate::verificar_tudo(&c, &r, &pp, None, false, false));
     }
     let historico = fps::historico(&raiz);
+    let compartilhar = crate::compartilhar::Tela::nova(raiz.clone(), cfg.jogo(&raiz));
     let app = App {
         cfg,
         raiz,
@@ -48,6 +51,7 @@ pub fn abrir(cfg: Config, raiz: Raiz, p: Compartilhado) {
         lido_hist: Instant::now(),
         icone_ok: false,
         aviso: String::new(),
+        compartilhar,
     };
     let opcoes = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -183,9 +187,31 @@ impl eframe::App for App {
                 }
                 ui.add_space(6.0);
             }
+            ui.add_space(10.0);
+            let escolhido = self.sel == TELA_COMPARTILHAR;
+            let r = egui::Frame::new()
+                .fill(if escolhido { Color32::from_rgb(60, 24, 80) } else { CARTAO })
+                .corner_radius(8)
+                .stroke(egui::Stroke::new(1.0, if escolhido { LARANJA } else { Color32::from_rgb(70, 40, 90) }))
+                .inner_margin(10)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new("Compartilhar com outro PC").size(16.0).strong().color(LARANJA));
+                    ui.label(RichText::new("levar ou receber o jogo pela internet").size(12.0).color(SUAVE));
+                })
+                .response
+                .interact(egui::Sense::click());
+            if r.clicked() {
+                self.sel = TELA_COMPARTILHAR.into();
+            }
         });
 
         egui::CentralPanel::default().frame(egui::Frame::new().fill(FUNDO).inner_margin(16)).show(ui, |ui| {
+            if self.sel == TELA_COMPARTILHAR {
+                self.compartilhar.mostrar(ui);
+                return;
+            }
+            self.compartilhar.ocultar();
             let Some(port) = self.cfg.port(&self.sel).cloned() else {
                 ui.label("Nenhum port ativo na config.");
                 return;
