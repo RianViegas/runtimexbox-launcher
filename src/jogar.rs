@@ -36,9 +36,15 @@ pub fn jogar(cfg: &Config, port: &Port, raiz: &Raiz, presentmon: Option<&Path>) 
     for (k, v) in &port.env {
         c.env(k, port.expandir(v, raiz, Some(&jogo)));
     }
-    // Sempre tela cheia: borderless do tamanho exato do monitor (o que os ports chamam de tela cheia sem fresta).
-    if port.env.keys().any(|k| k.starts_with("LARP_")) {
-        c.env("LARP_DISPLAY_MODE", "borderless").env("LARP_BORDERLESS_EXACT", "1");
+    // Configuracoes do jogo ([port.ajustes]) por cima de [port.env]; sem elas valem as do env
+    // (tela cheia sem fresta = borderless do tamanho exato do monitor).
+    let aj = port.ajustes_efetivos();
+    if port.usa_larp() {
+        if let Some(a) = &port.ajustes {
+            for (k, v) in a.variaveis() {
+                c.env(k, v);
+            }
+        }
     }
     let log_run = dados.join("ultimo-run.log");
     let saida = fs::File::create(&log_run).map_err(|e| e.to_string())?;
@@ -55,8 +61,9 @@ pub fn jogar(cfg: &Config, port: &Port, raiz: &Raiz, presentmon: Option<&Path>) 
     let vigia = {
         let fim = fim.clone();
         let procs: Vec<String> = port.processos.iter().map(|p| p.to_ascii_lowercase()).collect();
-        let seg = cfg.esconder_cursor_seg;
-        std::thread::spawn(move || vigiar(fim, procs, seg))
+        let seg = if aj.esconder_mouse { cfg.esconder_cursor_seg } else { 0 };
+        let acordada = aj.tela_acordada;
+        std::thread::spawn(move || vigiar(fim, procs, seg, acordada))
     };
     let status = filho.wait();
     fim.store(true, Ordering::SeqCst);
@@ -76,11 +83,16 @@ pub fn jogar(cfg: &Config, port: &Port, raiz: &Raiz, presentmon: Option<&Path>) 
 
 /// Enquanto o jogo roda: tela e PC acordados; cursor some depois de `seg` segundos sem mexer o mouse
 /// com o jogo em primeiro plano (jogando no controle) e volta assim que o mouse mexe.
-fn vigiar(fim: Arc<AtomicBool>, procs: Vec<String>, seg: u64) {
+fn vigiar(fim: Arc<AtomicBool>, procs: Vec<String>, seg: u64, acordada: bool) {
     use windows_sys::Win32::Foundation::POINT;
     use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
     use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
-    unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED) };
+    let manter = || {
+        if acordada {
+            unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED) };
+        }
+    };
+    manter();
     let mut ultimo = POINT { x: 0, y: 0 };
     unsafe { GetCursorPos(&mut ultimo) };
     let mut mexeu = Instant::now();
@@ -104,7 +116,7 @@ fn vigiar(fim: Arc<AtomicBool>, procs: Vec<String>, seg: u64) {
             unsafe { GetCursorPos(&mut ultimo) };
         }
         if renovar.elapsed() > Duration::from_secs(30) {
-            unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED) };
+            manter();
             renovar = Instant::now();
         }
     }

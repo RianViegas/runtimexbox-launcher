@@ -79,6 +79,135 @@ pub struct Port {
     #[serde(default)]
     pub env: BTreeMap<String, String>,
     pub saves: Option<Saves>,
+    /// Tela "Configuracoes do jogo" ([port.ajustes]). Ausente: valem as variaveis de [port.env].
+    #[serde(default)]
+    pub ajustes: Option<Ajustes>,
+}
+
+/// Como o jogo abre (tela "Configuracoes do jogo"), salvo por port em [port.ajustes].
+/// Os valores sao os que o larp aceita (conferidos no codigo-fonte dele).
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Ajustes {
+    /// LARP_PROMPTS: "playstation" | "xbox" | "keys"
+    pub controle: String,
+    /// LARP_DISPLAY_MODE: "borderless" (com LARP_BORDERLESS_EXACT=1) | "windowed"
+    pub tela: String,
+    /// LARP_RESOLUTION: "1440p" | "1080p" | "4k"
+    pub resolucao: String,
+    /// LARP_FRAME_RATE: 1 a 1000
+    pub fps: u32,
+    /// DLSS escala 0.5 + geracao de quadros 2x DLSS; false desliga os dois
+    pub dlss: bool,
+    /// Painel de desempenho compacto no canto superior direito
+    pub painel: bool,
+    pub esconder_mouse: bool,
+    pub tela_acordada: bool,
+}
+
+impl Default for Ajustes {
+    fn default() -> Self {
+        Ajustes::padrao_rian()
+    }
+}
+
+impl Ajustes {
+    /// Como o Rian joga hoje (referencia\Iniciar-Larp.ps1).
+    pub fn padrao_rian() -> Self {
+        Ajustes {
+            controle: "playstation".into(),
+            tela: "borderless".into(),
+            resolucao: "1440p".into(),
+            fps: 100,
+            dlss: true,
+            painel: true,
+            esconder_mouse: true,
+            tela_acordada: true,
+        }
+    }
+
+    /// O que as variaveis de [port.env] ja fazem (para a tela abrir mostrando o estado real).
+    pub fn de_env(env: &BTreeMap<String, String>) -> Self {
+        let p = Ajustes::padrao_rian();
+        let v = |k: &str| env.get(k).map(|s| s.trim().to_ascii_lowercase());
+        Ajustes {
+            controle: v("LARP_PROMPTS").filter(|s| ["playstation", "xbox", "keys"].contains(&s.as_str())).unwrap_or(p.controle),
+            tela: if v("LARP_DISPLAY_MODE").as_deref() == Some("windowed") { "windowed".into() } else { p.tela },
+            resolucao: match v("LARP_RESOLUTION").as_deref() {
+                Some("1080p" | "1920x1080") => "1080p".into(),
+                Some("4k" | "2160p" | "3840x2160") => "4k".into(),
+                _ => p.resolucao,
+            },
+            fps: v("LARP_FRAME_RATE").and_then(|s| s.parse().ok()).filter(|n| (1..=1000).contains(n)).unwrap_or(p.fps),
+            dlss: v("LARP_UPSCALER").as_deref() == Some("dlss"),
+            painel: v("LARP_PERF_OVERLAY").is_some_and(|s| !matches!(s.as_str(), "" | "0" | "off")),
+            esconder_mouse: true,
+            tela_acordada: true,
+        }
+    }
+
+    /// Variaveis que estes ajustes definem (por cima de [port.env]).
+    pub fn variaveis(&self) -> Vec<(&'static str, String)> {
+        let mut v = vec![
+            ("LARP_PROMPTS", self.controle.clone()),
+            ("LARP_DISPLAY_MODE", self.tela.clone()),
+            ("LARP_BORDERLESS_EXACT", if self.tela == "borderless" { "1" } else { "0" }.into()),
+            ("LARP_RESOLUTION", self.resolucao.clone()),
+            ("LARP_FRAME_RATE", self.fps.clamp(1, 1000).to_string()),
+        ];
+        if self.dlss {
+            v.extend([
+                ("LARP_UPSCALER", "dlss".into()),
+                ("LARP_UPSCALER_SCALE", "0.5".into()),
+                ("LARP_FRAME_GENERATION", "2x".into()),
+                ("LARP_FRAME_GENERATOR", "dlss".into()),
+            ]);
+        } else {
+            v.extend([("LARP_UPSCALER", "off".into()), ("LARP_FRAME_GENERATION", "off".into())]);
+        }
+        if self.painel {
+            v.extend([("LARP_PERF_OVERLAY", "1".into()), ("LARP_PERF_COMPACT", "1".into()), ("LARP_PANEL_CORNER", "top-right".into())]);
+        } else {
+            v.push(("LARP_PERF_OVERLAY", "0".into()));
+        }
+        v
+    }
+}
+
+impl Port {
+    /// Port do larp (usa as variaveis LARP_*): so nele valem controle, tela, resolucao, fps, DLSS e painel.
+    pub fn usa_larp(&self) -> bool {
+        self.env.keys().any(|k| k.starts_with("LARP_"))
+    }
+    pub fn ajustes_efetivos(&self) -> Ajustes {
+        self.ajustes.clone().unwrap_or_else(|| Ajustes::de_env(&self.env))
+    }
+}
+
+/// Grava [port.ajustes] do port `id` no launcher.toml, mantendo comentarios e o resto do arquivo.
+pub fn gravar_ajustes(raiz: &Raiz, id: &str, a: &Ajustes) -> Result<(), String> {
+    use toml_edit::{DocumentMut, Item, Table, value};
+    let arq = raiz.config();
+    let txt = fs::read_to_string(&arq).map_err(|e| format!("{}: {e}", arq.display()))?;
+    let mut doc: DocumentMut = txt.parse().map_err(|e| format!("{}: {e}", arq.display()))?;
+    let ports = doc.get_mut("port").and_then(Item::as_array_of_tables_mut).ok_or("launcher.toml sem [[port]]")?;
+    let t = ports
+        .iter_mut()
+        .find(|t| t.get("id").and_then(|v| v.as_str()) == Some(id))
+        .ok_or(format!("port {id} nao esta no launcher.toml"))?;
+    let mut aj = Table::new();
+    aj["controle"] = value(a.controle.as_str());
+    aj["tela"] = value(a.tela.as_str());
+    aj["resolucao"] = value(a.resolucao.as_str());
+    aj["fps"] = value(a.fps.clamp(1, 1000) as i64);
+    aj["dlss"] = value(a.dlss);
+    aj["painel"] = value(a.painel);
+    aj["esconder_mouse"] = value(a.esconder_mouse);
+    aj["tela_acordada"] = value(a.tela_acordada);
+    t.insert("ajustes", Item::Table(aj));
+    let novo = doc.to_string();
+    toml::from_str::<Config>(&novo).map_err(|e| format!("ajustes nao gravados (config ficaria invalida): {e}"))?;
+    fs::write(&arq, novo).map_err(|e| format!("{}: {e}", arq.display()))
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -291,6 +420,37 @@ mod testes {
             l.expandir("{jogo_dir}", &r, Some(Path::new(r"D:\G\game.exe"))),
             r"D:\G"
         );
+    }
+
+    #[test]
+    fn ajustes_gravam_e_voltam() {
+        let d = std::env::temp_dir().join(format!("rxl-aj-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("config")).unwrap();
+        std::fs::write(d.join(r"config\launcher.toml"), super::MODELO).unwrap();
+        let r = Raiz(d.clone());
+        let cfg = super::carregar(&r).unwrap();
+        let larp = cfg.port("larp").unwrap();
+        // sem [port.ajustes], a tela mostra o que o env ja faz: o padrao do Rian
+        assert_eq!(larp.ajustes_efetivos(), super::Ajustes::padrao_rian());
+        let mut a = super::Ajustes::padrao_rian();
+        a.controle = "xbox".into();
+        a.fps = 144;
+        a.dlss = false;
+        a.tela = "windowed".into();
+        super::gravar_ajustes(&r, "larp", &a).unwrap();
+        let txt = std::fs::read_to_string(d.join(r"config\launcher.toml")).unwrap();
+        assert!(txt.contains("# Configuracao do launcher Runtime Xbox."), "comentarios mantidos");
+        let cfg = super::carregar(&r).unwrap();
+        assert_eq!(cfg.port("larp").unwrap().ajustes.as_ref(), Some(&a));
+        assert!(cfg.port("larp-amd").unwrap().ajustes.is_none());
+        let v: std::collections::BTreeMap<_, _> = a.variaveis().into_iter().collect();
+        assert_eq!(v["LARP_PROMPTS"], "xbox");
+        assert_eq!(v["LARP_FRAME_RATE"], "144");
+        assert_eq!(v["LARP_UPSCALER"], "off");
+        assert_eq!(v["LARP_FRAME_GENERATION"], "off");
+        assert_eq!(v["LARP_DISPLAY_MODE"], "windowed");
+        assert_eq!(v["LARP_BORDERLESS_EXACT"], "0");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

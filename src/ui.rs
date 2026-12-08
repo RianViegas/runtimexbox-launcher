@@ -33,6 +33,7 @@ enum Aba {
     Jogar,
     Desempenho,
     Manutencao,
+    Ajustes,
     Compartilhar,
     Ajuda,
 }
@@ -59,6 +60,9 @@ struct App {
     janela_aberta: bool,
     jogo_aberto_na_janela: bool,
     teste_token: Arc<Mutex<Option<String>>>,
+    /// tela "Configuracoes do jogo": port em edicao e os valores na tela
+    ajuste: Option<(String, crate::config::Ajustes)>,
+    ajuste_msg: (String, bool),
 }
 
 pub fn abrir(cfg: Config, raiz: Raiz, p: Compartilhado) {
@@ -106,7 +110,12 @@ pub fn abrir(cfg: Config, raiz: Raiz, p: Compartilhado) {
         raiz,
         p,
         sel,
-        aba: Aba::Jogar,
+        // So para prints e testes: RXL_ABA=ajustes|ajuda abre direto nessa aba.
+        aba: match std::env::var("RXL_ABA").as_deref() {
+            Ok("ajustes") => Aba::Ajustes,
+            Ok("ajuda") => Aba::Ajuda,
+            _ => Aba::Jogar,
+        },
         token: String::new(),
         historico,
         lido_hist: Instant::now(),
@@ -122,6 +131,8 @@ pub fn abrir(cfg: Config, raiz: Raiz, p: Compartilhado) {
         janela_aberta: false,
         jogo_aberto_na_janela: false,
         teste_token: Arc::default(),
+        ajuste: None,
+        ajuste_msg: (String::new(), false),
     };
     let opcoes = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -492,11 +503,15 @@ impl eframe::App for App {
                 self.compartilhar.ocultar();
                 self.aba_manutencao(ui, ocupado.as_deref(), jogando.as_deref());
             }
+            Aba::Ajustes => {
+                self.compartilhar.ocultar();
+                self.aba_ajustes(ui, jogando.as_deref());
+            }
             Aba::Compartilhar => {
                 cartao(ui, 24.0, |ui| self.compartilhar.mostrar(ui));
             }
             Aba::Ajuda => {
-                self.compartilhar.ocultar();
+                // le o ID deste PC no Syncthing para o tutorial "PC novo"
                 self.aba_ajuda(ui);
             }
         });
@@ -624,6 +639,7 @@ impl App {
                 (Aba::Jogar, "Jogar"),
                 (Aba::Desempenho, "Desempenho"),
                 (Aba::Manutencao, "Manutenção"),
+                (Aba::Ajustes, "Configurações do jogo"),
                 (Aba::Compartilhar, "Compartilhar com outro PC"),
                 (Aba::Ajuda, "Como usar"),
             ] {
@@ -984,8 +1000,11 @@ impl App {
     }
 
     fn aba_ajuda(&mut self, ui: &mut egui::Ui) {
+        let meu_id = self.compartilhar.meu_id();
         cartao(ui, 28.0, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                self.tutorial_pc_novo(ui, &meu_id);
+                ui.add_space(14.0);
                 for (t, linhas) in [
                     ("Jogar", vec![
                         "Escolha o port à esquerda e clique em ▶ Jogar. O jogo abre em tela cheia.",
@@ -1005,7 +1024,10 @@ impl App {
                         "Só se o GitHub reclamar de limite de consultas: crie um token fine-grained (Settings > Developer settings > Fine-grained tokens), só do repositório runtimexbox-launcher, Contents: Read-only, validade de 90 dias, e salve em Manutenção > Token do GitHub > Salvar > Testar.",
                         "O token fica no Gerenciador de Credenciais do Windows e só vai no cabeçalho Authorization das chamadas ao GitHub. Não cole em chat, e-mail nem arquivo.",
                     ]),
-                    ("Configuração", vec!["Resolução, DLSS, geração de quadros, fps e a lista de ports ficam em config\\launcher.toml (Manutenção > Configuração)."]),
+                    ("Configurações do jogo", vec![
+                        "Controle, modo de tela, resolução, limite de fps, DLSS, painel de desempenho, mouse e tela acordada: aba Configurações do jogo, por port.",
+                        "Ficam em config\\launcher.toml [port.ajustes]; \"Restaurar padrão do Rian\" volta ao jeito de sempre. Mudança com o jogo aberto vale na próxima vez que ele abrir.",
+                    ]),
                 ] {
                     ui.label(semi(t, 18.0).color(LARANJA));
                     for l in linhas {
@@ -1015,6 +1037,191 @@ impl App {
                         });
                     }
                     ui.add_space(10.0);
+                }
+            });
+        });
+    }
+
+    /// "Levar para um PC novo": passo a passo copiavel, com o comando de instalacao e o ID deste PC.
+    fn tutorial_pc_novo(&mut self, ui: &mut egui::Ui, meu_id: &str) {
+        let id = if meu_id.is_empty() { "(ainda sem ID: aba Compartilhar com outro PC > Compartilhar este PC)" } else { meu_id };
+        let texto = passo_a_passo_pc_novo(id);
+        egui::Frame::new().fill(branco(0x0D)).stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(0xFF, 0x8F, 0x3D, 0x66))).corner_radius(12).inner_margin(egui::Margin::symmetric(18, 14)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(semi("Levar o jogo para um PC novo", 20.0).color(LARANJA));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(egui::Button::new("Copiar passo a passo").min_size(vec2(170.0, 34.0)).corner_radius(10)).clicked() {
+                        ui.ctx().copy_text(texto.clone());
+                        self.aviso = "Passo a passo copiado.".into();
+                    }
+                });
+            });
+            ui.add_space(6.0);
+            let passo = |ui: &mut egui::Ui, n: &str, f: &mut dyn FnMut(&mut egui::Ui)| {
+                ui.horizontal_top(|ui| {
+                    let (r, _) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
+                    ret_gradiente(ui.painter(), r, 13.0, ROSA, LARANJA, 1.0);
+                    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, n, FontId::new(14.0, FontFamily::Name("semi".into())), Color32::WHITE);
+                    ui.add_space(6.0);
+                    ui.vertical(|ui| f(ui));
+                });
+                ui.add_space(8.0);
+            };
+            let mut copiou_cmd = false;
+            let mut copiou_id = false;
+            passo(ui, "1", &mut |ui| {
+                ui.label("No PC novo, abra o PowerShell (tecla Windows, digite PowerShell, Enter) e cole:");
+                ui.horizontal_wrapped(|ui| {
+                    egui::Frame::new().fill(Color32::from_rgba_unmultiplied(0x0B, 0x04, 0x18, 0xB0)).corner_radius(8).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
+                        ui.label(RichText::new(COMANDO_INSTALAR).monospace().size(13.0).color(TEXTO));
+                    });
+                    if ui.add(egui::Button::new(RichText::new("Copiar comando").strong().color(Color32::WHITE)).fill(ROSA).min_size(vec2(150.0, 32.0)).corner_radius(8)).clicked() {
+                        copiou_cmd = true;
+                    }
+                });
+                ui.label(RichText::new("O launcher abre sozinho e instala Git, Rust, Build Tools e Syncthing. Aceite o aviso do Windows (UAC) quando aparecer.").color(SUAVE));
+            });
+            passo(ui, "2", &mut |ui| {
+                ui.label("No PC novo: aba Compartilhar com outro PC > Receber de outro PC. Escolha a pasta do jogo (precisa de 210 GB livres), copie o ID do PC novo e cole o ID deste PC (o de origem):");
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(id).monospace().size(13.0).strong().color(if meu_id.is_empty() { OURO } else { Color32::WHITE }));
+                    if !meu_id.is_empty() && ui.small_button("Copiar ID").clicked() {
+                        copiou_id = true;
+                    }
+                });
+            });
+            passo(ui, "3", &mut |ui| {
+                ui.label("Neste PC (o de jogos): aba Compartilhar com outro PC > Conectar a outro PC > cole o ID do PC novo.");
+            });
+            passo(ui, "4", &mut |ui| {
+                ui.label("Acompanhe o progresso na mesma aba e deixe os dois PCs ligados até 100%. Se desligar, continua de onde parou.");
+            });
+            passo(ui, "5", &mut |ui| {
+                ui.label("No fim, o launcher do PC novo acha o jogo, compila o port e o Jogar funciona.");
+            });
+            if copiou_cmd {
+                ui.ctx().copy_text(COMANDO_INSTALAR.into());
+                self.aviso = "Comando copiado: cole no PowerShell do PC novo.".into();
+            }
+            if copiou_id {
+                ui.ctx().copy_text(meu_id.into());
+                self.aviso = "ID deste PC copiado.".into();
+            }
+        });
+    }
+
+    /// Tela "Configuracoes do jogo": como o port abre, salvo em [port.ajustes] do launcher.toml.
+    fn aba_ajustes(&mut self, ui: &mut egui::Ui, jogando: Option<&str>) {
+        use crate::config::Ajustes;
+        let Some(port) = self.cfg.port(&self.sel).cloned().or_else(|| self.cfg.ativos().next().cloned()) else {
+            cartao(ui, 28.0, |ui| ui.label("Nenhum port na configuração."));
+            return;
+        };
+        if self.ajuste.as_ref().is_none_or(|(id, _)| *id != port.id) {
+            self.ajuste = Some((port.id.clone(), port.ajustes_efetivos()));
+            self.ajuste_msg = (String::new(), false);
+        }
+        let salvo = port.ajustes_efetivos();
+        let larp = port.usa_larp();
+        let aberto = jogando.is_some() || crate::jogo_aberto_algum(&self.cfg);
+        cartao(ui, 26.0, |ui| {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(semi("Configurações do jogo", 26.0).color(TEXTO));
+                    ui.label(RichText::new("Como o jogo abre neste port. Vale a partir da próxima vez que ele abrir.").color(SUAVE));
+                });
+            });
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                rotulo(ui, "PORT");
+                for p in self.cfg.ativos().cloned().collect::<Vec<_>>() {
+                    let sel = p.id == port.id;
+                    let r = ui.add(egui::Button::selectable(sel, RichText::new(&p.nome).size(15.0)).min_size(vec2(110.0, 32.0)).corner_radius(8));
+                    if r.clicked() && !sel {
+                        self.sel = p.id.clone();
+                    }
+                }
+            });
+            ui.add_space(8.0);
+            let a = &mut self.ajuste.as_mut().unwrap().1;
+            egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(ui.available_height() - 70.0).show(ui, |ui| {
+                ui.columns(3, |c| {
+                    let [e, m, d] = c else { return };
+                    if larp {
+                        grupo(e, "CONTROLE / BOTÕES NA TELA", "LARP_PROMPTS", |ui| {
+                            for (v, t) in [("playstation", "PlayStation"), ("xbox", "Xbox"), ("keys", "Teclado e mouse")] {
+                                chip(ui, &mut a.controle, v.to_string(), t);
+                            }
+                        });
+                        grupo(e, "MODO DE TELA", "LARP_DISPLAY_MODE, LARP_BORDERLESS_EXACT", |ui| {
+                            chip(ui, &mut a.tela, "borderless".to_string(), "Tela cheia sem borda");
+                            chip(ui, &mut a.tela, "windowed".to_string(), "Janela");
+                        });
+                        grupo(e, "RESOLUÇÃO", "LARP_RESOLUTION", |ui| {
+                            for (v, t) in [("1440p", "1440p"), ("1080p", "1080p"), ("4k", "4K")] {
+                                chip(ui, &mut a.resolucao, v.to_string(), t);
+                            }
+                        });
+                        grupo(m, "LIMITE DE FPS (1 A 1000)", "LARP_FRAME_RATE", |ui| {
+                            ui.add(egui::DragValue::new(&mut a.fps).range(1..=1000).speed(1.0).suffix(" fps"));
+                            for n in [60u32, 100, 144] {
+                                if ui.add(egui::Button::selectable(a.fps == n, n.to_string()).min_size(vec2(48.0, 30.0)).corner_radius(8)).clicked() {
+                                    a.fps = n;
+                                }
+                            }
+                        });
+                        grupo(m, "DLSS", "LARP_UPSCALER, LARP_UPSCALER_SCALE, LARP_FRAME_GENERATION, LARP_FRAME_GENERATOR", |ui| {
+                            chip(ui, &mut a.dlss, true, "Escala 0.5 + geração de quadros 2x");
+                            chip(ui, &mut a.dlss, false, "Desligado");
+                        });
+                        grupo(m, "PAINEL DE DESEMPENHO", "LARP_PERF_OVERLAY, LARP_PERF_COMPACT, LARP_PANEL_CORNER", |ui| {
+                            chip(ui, &mut a.painel, true, "Compacto, canto superior direito");
+                            chip(ui, &mut a.painel, false, "Desligado");
+                        });
+                    } else {
+                        e.label(RichText::new(format!("{} não usa as variáveis LARP_*: aqui só valem as opções ao lado.", port.nome)).color(SUAVE));
+                    }
+
+                    grupo(d, "MOUSE", "launcher: esconder_cursor_seg", |ui| {
+                        ui.checkbox(&mut a.esconder_mouse, "Esconder o mouse ao jogar com controle");
+                    });
+                    grupo(d, "TELA", "launcher: SetThreadExecutionState", |ui| {
+                        ui.checkbox(&mut a.tela_acordada, "Manter a tela acordada enquanto joga");
+                    });
+                });
+            });
+            let a = self.ajuste.as_ref().unwrap().1.clone();
+            let mudou = a != salvo || port.ajustes.is_none();
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if botao_principal(ui, "Salvar", mudou).clicked() {
+                    self.ajuste_msg = match crate::config::gravar_ajustes(&self.raiz, &port.id, &a) {
+                        Ok(()) => {
+                            if let Some(p) = self.cfg.ports.iter_mut().find(|p| p.id == port.id) {
+                                p.ajustes = Some(a.clone());
+                            }
+                            let quando = if aberto { "O jogo está aberto: vale na próxima vez que ele abrir (o launcher não reinicia o jogo)." } else { "Vale na próxima vez que o jogo abrir." };
+                            (format!("Salvo em config\\launcher.toml [port.ajustes]. {quando}"), false)
+                        }
+                        Err(e) => (format!("Não salvei: {e}"), true),
+                    };
+                }
+                ui.add_space(8.0);
+                if botao(ui, "Restaurar padrão do Rian", a != Ajustes::padrao_rian()) {
+                    self.ajuste.as_mut().unwrap().1 = Ajustes::padrao_rian();
+                    self.ajuste_msg = ("Padrão do Rian na tela; clique em Salvar para gravar.".into(), false);
+                }
+                if botao(ui, "Desfazer", a != salvo) {
+                    self.ajuste.as_mut().unwrap().1 = salvo.clone();
+                    self.ajuste_msg = (String::new(), false);
+                }
+                ui.add_space(10.0);
+                let (m, erro) = &self.ajuste_msg;
+                if !m.is_empty() {
+                    ui.label(RichText::new(m).color(if *erro { ERRO } else { Color32::from_rgb(0x6B, 0xE0, 0x8A) }));
+                } else if aberto {
+                    ui.label(RichText::new("Jogo aberto: o que salvar agora vale na próxima vez que ele abrir.").color(OURO));
                 }
             });
         });
@@ -1176,6 +1383,46 @@ impl App {
 }
 
 /// Tabela no estilo do DataGrid antigo: cabecalho suave, linhas alternadas. `larga` = coluna mais larga.
+const COMANDO_INSTALAR: &str = "irm https://raw.githubusercontent.com/RianViegas/runtimexbox-launcher/main/instalar.ps1 | iex";
+
+/// Texto do botao "Copiar passo a passo" (para mandar a quem vai montar o PC novo).
+fn passo_a_passo_pc_novo(id: &str) -> String {
+    format!(
+        "Runtime Xbox: levar o jogo para um PC novo\r\n\r\n\
+         1. No PC novo, abra o PowerShell (tecla Windows, digite PowerShell, Enter) e cole:\r\n   {COMANDO_INSTALAR}\r\n   \
+         O launcher abre sozinho e instala Git, Rust, Build Tools e Syncthing. Aceite o aviso do Windows (UAC).\r\n\
+         2. No PC novo: aba Compartilhar com outro PC > Receber de outro PC. Escolha a pasta do jogo (precisa de 210 GB livres), \
+         copie o ID do PC novo e cole o ID do PC de origem:\r\n   {id}\r\n\
+         3. No PC de jogos: aba Compartilhar com outro PC > Conectar a outro PC > cole o ID do PC novo.\r\n\
+         4. Acompanhe o progresso e deixe os dois PCs ligados ate 100%. Se desligar, continua de onde parou.\r\n\
+         5. No fim, o launcher do PC novo acha o jogo, compila o port e o Jogar funciona.\r\n"
+    )
+}
+
+/// Um bloco da tela de configuracoes: titulo, opcoes e, em texto pequeno, a variavel que muda.
+fn grupo(ui: &mut egui::Ui, titulo: &str, var: &str, f: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new().fill(branco(0x0A)).stroke(Stroke::new(1.0, borda())).corner_radius(12).inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        rotulo(ui, titulo);
+        ui.horizontal_wrapped(f);
+        ui.label(RichText::new(var).monospace().size(11.0).color(CINZA));
+    });
+    ui.add_space(10.0);
+}
+
+/// Opcao em "pilula": rosa quando escolhida.
+fn chip<T: PartialEq + Clone>(ui: &mut egui::Ui, atual: &mut T, valor: T, texto: &str) {
+    let sel = *atual == valor;
+    let b = egui::Button::new(RichText::new(texto).size(14.0).color(if sel { Color32::WHITE } else { TEXTO }))
+        .fill(if sel { Color32::from_rgba_unmultiplied(0xFF, 0x2A, 0x6D, 0xB0) } else { branco(0x10) })
+        .stroke(Stroke::new(1.0, if sel { ROSA } else { borda() }))
+        .min_size(vec2(0.0, 32.0))
+        .corner_radius(16);
+    if ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        *atual = valor;
+    }
+}
+
 fn tabela(ui: &mut egui::Ui, id: &str, cab: &[&str], linhas: Vec<Vec<String>>, larga: usize) {
     if linhas.is_empty() {
         ui.label(RichText::new("Nenhuma partida medida ainda.").color(SUAVE));

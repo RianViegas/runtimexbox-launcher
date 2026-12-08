@@ -105,6 +105,14 @@ impl Tela {
         });
     }
 
+    /// ID deste PC no Syncthing (vazio se ainda nao configurado), para o tutorial da aba Como usar.
+    pub fn meu_id(&mut self) -> String {
+        self.iniciar_leitura();
+        let mut g = self.c.lock().unwrap();
+        g.visivel = true;
+        g.info.meu_id.clone()
+    }
+
     pub fn ocultar(&self) {
         self.c.lock().unwrap().visivel = false;
     }
