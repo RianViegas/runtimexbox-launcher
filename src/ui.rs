@@ -38,6 +38,10 @@ pub fn abrir(cfg: Config, raiz: Raiz, p: Compartilhado) {
         let (c, r, pp) = (cfg.clone(), raiz.clone(), p.clone());
         std::thread::spawn(move || crate::verificar_tudo(&c, &r, &pp, None, false, false));
     }
+    {
+        let r = raiz.clone();
+        std::thread::spawn(move || crate::syncthing::religar_se_configurado(&r));
+    }
     let historico = fps::historico(&raiz);
     let compartilhar = crate::compartilhar::Tela::nova(raiz.clone(), cfg.jogo(&raiz));
     let app = App {

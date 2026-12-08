@@ -157,6 +157,20 @@ pub fn garantir_rodando(exe: &Path) -> Result<(), String> {
     Err("o Syncthing nao respondeu em 60 s".into())
 }
 
+/// Ao abrir o launcher: se a pasta do jogo ja esta configurada no Syncthing e ele caiu, sobe de novo.
+pub fn religar_se_configurado(raiz: &Raiz) {
+    let cfg = fs::read_to_string(local_appdata().join(r"Syncthing\config.xml")).unwrap_or_default();
+    if !cfg.contains(&format!("id=\"{PASTA_ID}\"")) || saudavel() {
+        return;
+    }
+    if let Some(e) = exe(raiz) {
+        match garantir_rodando(&e) {
+            Ok(()) => util::log("syncthing: estava parado; iniciado em segundo plano"),
+            Err(x) => util::log(format!("syncthing: {x}")),
+        }
+    }
+}
+
 fn endereco() -> String {
     ler_config().map(|(a, _)| a).unwrap_or_else(|| "127.0.0.1:8384".into())
 }
