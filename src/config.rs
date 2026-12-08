@@ -14,6 +14,10 @@ pub struct Config {
     pub port_padrao: String,
     #[serde(default = "sim")]
     pub verificar_ao_abrir: bool,
+    /// Ao abrir: "principal" (atualiza sozinho o launcher e o port principal; os outros so avisa)
+    /// ou "avisar" (so confere e abre a janela de atualizacoes).
+    #[serde(default = "principal")]
+    pub ao_abrir: String,
     #[serde(default = "tres")]
     pub esconder_cursor_seg: u64,
     #[serde(default = "sim")]
@@ -25,6 +29,9 @@ pub struct Config {
 
 fn sim() -> bool {
     true
+}
+fn principal() -> String {
+    "principal".into()
 }
 fn tres() -> u64 {
     3
@@ -47,6 +54,9 @@ pub struct Port {
     pub nome: String,
     #[serde(default = "sim")]
     pub ativo: bool,
+    /// Port principal: vem marcado na janela de atualizacoes e e o unico atualizado sozinho ao abrir.
+    #[serde(default)]
+    pub principal: bool,
     pub repo: String,
     #[serde(default)]
     pub repos_antigos: Vec<String>,
@@ -140,6 +150,38 @@ impl Config {
     pub fn port(&self, id: &str) -> Option<&Port> {
         self.ports.iter().find(|p| p.id.eq_ignore_ascii_case(id))
     }
+    /// O port com `principal = true`; se nenhum tiver, o port_padrao.
+    pub fn principal(&self) -> Option<&Port> {
+        self.ativos().find(|p| p.principal).or_else(|| self.port(&self.port_padrao).filter(|p| p.ativo))
+    }
+    pub fn so_avisar(&self) -> bool {
+        self.ao_abrir.trim().eq_ignore_ascii_case("avisar")
+    }
+}
+
+/// Troca (ou acrescenta) `chave = valor` no topo do launcher.toml, mantendo os comentarios.
+pub fn gravar_opcao(raiz: &Raiz, chave: &str, valor_toml: &str) -> Result<(), String> {
+    let arq = raiz.config();
+    let txt = fs::read_to_string(&arq).map_err(|e| e.to_string())?;
+    let mut feito = false;
+    let mut linhas: Vec<String> = Vec::new();
+    for l in txt.lines() {
+        let t = l.trim_start();
+        if !feito && t.starts_with(chave) && t[chave.len()..].trim_start().starts_with('=') {
+            linhas.push(format!("{chave} = {valor_toml}"));
+            feito = true;
+        } else {
+            linhas.push(l.to_string());
+        }
+    }
+    if !feito {
+        let i = linhas.iter().position(|l| l.trim_start().starts_with('[')).unwrap_or(linhas.len());
+        linhas.insert(i, format!("{chave} = {valor_toml}"));
+        linhas.insert(i + 1, String::new());
+    }
+    let novo = linhas.join("\r\n") + "\r\n";
+    toml::from_str::<Config>(&novo).map_err(|e| format!("config ficaria invalida: {e}"))?;
+    fs::write(&arq, novo).map_err(|e| e.to_string())
 }
 
 impl Port {
@@ -212,6 +254,22 @@ pub fn salvar_estado(r: &Raiz, e: &Estado) {
 #[cfg(test)]
 mod testes {
     use super::*;
+    #[test]
+    fn principal_e_opcao() {
+        let cfg: Config = toml::from_str(MODELO).unwrap();
+        assert_eq!(cfg.principal().unwrap().id, "larp");
+        assert!(!cfg.so_avisar());
+        let dir = std::env::temp_dir().join(format!("rxl-teste-{}", std::process::id()));
+        let raiz = Raiz(dir.clone());
+        fs::create_dir_all(dir.join("config")).unwrap();
+        fs::write(raiz.config(), MODELO).unwrap();
+        gravar_opcao(&raiz, "ao_abrir", "\"avisar\"").unwrap();
+        let txt = fs::read_to_string(raiz.config()).unwrap();
+        let cfg: Config = toml::from_str(&txt).unwrap();
+        assert!(cfg.so_avisar());
+        assert!(txt.contains("# Configuracao do launcher"), "comentarios mantidos");
+        let _ = fs::remove_dir_all(dir);
+    }
     #[test]
     fn modelo_le() {
         let c: Config = toml::from_str(MODELO).unwrap();

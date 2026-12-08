@@ -264,6 +264,88 @@ fn mesmo_repo(a: &str, b: &str) -> bool {
     n(a) == n(b)
 }
 
+/// Resultado de uma conferencia sem compilar nada (botao Verificar atualizacoes).
+#[derive(Clone, Debug, Default)]
+pub struct Checagem {
+    /// "launcher" ou o id do port
+    pub id: String,
+    pub nome: String,
+    pub instalado: String,
+    pub novo: String,
+    /// commits de diferenca (None: nao deu para contar)
+    pub commits: Option<usize>,
+    /// assuntos dos commits novos (ate 5)
+    pub resumo: Vec<String>,
+    pub novidade: bool,
+    pub erro: Option<String>,
+}
+
+/// Contagem e assuntos de `de..ate` num repositorio local.
+pub fn diferenca(f: &Ferramentas, dir: &Path, de: &str, ate: &str) -> (Option<usize>, Vec<String>) {
+    if de.is_empty() {
+        return (None, vec![]);
+    }
+    let faixa = format!("{de}..{ate}");
+    let n = git_txt(f, dir, &["rev-list", "--count", &faixa]).and_then(|t| t.parse().ok());
+    let resumo = git_txt(f, dir, &["log", "--no-merges", "-n", "5", "--format=%s", &faixa])
+        .map(|t| t.lines().map(|l| l.chars().take(90).collect()).collect())
+        .unwrap_or_default();
+    (n, resumo)
+}
+
+/// Busca o codigo novo do port (git fetch) e compara com o instalado, sem compilar.
+pub fn checar(port: &Port, raiz: &Raiz, f: &Ferramentas) -> Checagem {
+    let mut c = Checagem { id: port.id.clone(), nome: port.nome.clone(), ..Default::default() };
+    let fonte = port.fonte(raiz);
+    let exe_inst = port.exe_instalado(raiz).is_file();
+    if !fonte.join(".git").is_dir() {
+        let s = rodar(cmd(&f.git).args(["ls-remote", &port.repo, &format!("refs/heads/{}", port.ramo)]));
+        c.instalado = "não instalado".into();
+        match s.texto.split_whitespace().next().filter(|h| s.ok && h.len() >= 9) {
+            Some(h) => {
+                c.novo = curto(h).into();
+                c.novidade = true;
+                c.resumo = vec!["primeira vez: baixa o código-fonte e compila".into()];
+            }
+            None => c.erro = Some(format!("sem resposta de {}", port.repo)),
+        }
+        return c;
+    }
+    let origem = git_txt(f, &fonte, &["remote", "get-url", "origin"]).unwrap_or_default();
+    let fetch = if mesmo_repo(&origem, &port.repo) {
+        rodar(git(f, &fonte).args(["fetch", "--quiet", "--prune", "origin", &port.ramo]))
+    } else {
+        rodar(git(f, &fonte).args(["fetch", "--quiet", &port.repo, &format!("+refs/heads/{0}:refs/remotes/origin/{0}", port.ramo)]))
+    };
+    if !fetch.ok {
+        c.erro = Some(format!("sem conexão com {}", port.repo));
+    }
+    let Some(novo) = git_txt(f, &fonte, &["rev-parse", &format!("origin/{}", port.ramo)]) else {
+        c.erro = Some("ramo remoto não encontrado".into());
+        return c;
+    };
+    let ep = config::ler_estado(raiz).ports.get(&port.id).cloned().unwrap_or_default();
+    let inst = if !ep.commit.is_empty() {
+        ep.commit.clone()
+    } else if exe_inst {
+        git_txt(f, &fonte, &["rev-parse", "HEAD"]).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    c.instalado = if !exe_inst { "não instalado".into() } else { curto(&inst).to_string() };
+    c.novo = curto(&novo).into();
+    c.novidade = !exe_inst || inst != novo;
+    if c.novidade {
+        let (n, r) = diferenca(f, &fonte, &inst, &novo);
+        c.commits = n;
+        c.resumo = r;
+        if ep.falhou == novo {
+            c.resumo.insert(0, "atenção: a compilação desta versão já falhou antes".into());
+        }
+    }
+    c
+}
+
 /// Resumo para a tela: commit instalado e data.
 pub fn descricao_instalada(raiz: &Raiz, port: &Port) -> String {
     let e = config::ler_estado(raiz);

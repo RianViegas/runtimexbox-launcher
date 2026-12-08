@@ -54,6 +54,10 @@ struct App {
     hover_estrelas: Option<Instant>,
     escolha_jogo: Arc<Mutex<Option<String>>>,
     tem_token: bool,
+    /// janela "Atualizacoes disponiveis": item -> marcado
+    marcados: std::collections::BTreeMap<String, bool>,
+    janela_aberta: bool,
+    jogo_aberto_na_janela: bool,
     teste_token: Arc<Mutex<Option<String>>>,
 }
 
@@ -68,11 +72,32 @@ pub fn abrir(cfg: Config, raiz: Raiz, p: Compartilhado) {
     }
     if cfg.verificar_ao_abrir {
         let (c, r, pp) = (cfg.clone(), raiz.clone(), p.clone());
-        std::thread::spawn(move || crate::verificar_tudo(&c, &r, &pp, None, false, false));
+        std::thread::spawn(move || crate::ao_abrir(&c, &r, &pp));
     }
     {
         let r = raiz.clone();
         std::thread::spawn(move || crate::syncthing::religar_se_configurado(&r));
+    }
+    // So para conferir o visual da janela de atualizacoes sem rede (prints): RXL_DEMO=atualizacoes.
+    if std::env::var("RXL_DEMO").as_deref() == Ok("atualizacoes") {
+        let item = |id: &str, nome: &str, inst: &str, novo: &str, n: Option<usize>, resumo: &[&str]| crate::ports::Checagem {
+            id: id.into(),
+            nome: nome.into(),
+            instalado: inst.into(),
+            novo: novo.into(),
+            commits: n,
+            resumo: resumo.iter().map(|s| s.to_string()).collect(),
+            novidade: n.is_some(),
+            erro: None,
+        };
+        let mut g = p.lock().unwrap();
+        g.checagem = vec![
+            item("launcher", "Launcher (este programa)", "v1.1.0 (9951f7c00)", "v1.2.0 (abc123def)", Some(4), &["Botao Verificar atualizacoes", "Janela para escolher o que atualizar"]),
+            item("larp", "LarpCity", "4cca837a1", "7d21e90b4", Some(12), &["fix: crash ao trocar de missao", "perf: menos engasgos no centro", "ui: overlay compacto"]),
+            item("larp-amd", "larp-amd", "6b5c936f0", "91aa03c7e", Some(3), &["amd: shader cache novo"]),
+            item("minixs", "MiniXS", "92e2f33d1", "92e2f33d1", None, &[]),
+        ];
+        g.janela = true;
     }
     let historico = fps::historico(&raiz);
     let compartilhar = crate::compartilhar::Tela::nova(raiz.clone(), cfg.jogo(&raiz));
@@ -93,6 +118,9 @@ pub fn abrir(cfg: Config, raiz: Raiz, p: Compartilhado) {
         hover_estrelas: None,
         escolha_jogo: Arc::default(),
         tem_token: cofre::ler().is_some(),
+        marcados: Default::default(),
+        janela_aberta: false,
+        jogo_aberto_na_janela: false,
         teste_token: Arc::default(),
     };
     let opcoes = eframe::NativeOptions {
@@ -309,6 +337,18 @@ fn botao_principal(ui: &mut egui::Ui, texto: &str, ativo: bool) -> egui::Respons
     if ativo { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
 }
 
+/// Botao "Verificar atualizacoes" do topo: contorno laranja e, se houver novidade, um selo com a contagem.
+fn botao_atualizar(ui: &mut egui::Ui, pendentes: usize, ativo: bool) -> egui::Response {
+    let texto = if pendentes > 0 { format!("⟳  {pendentes} atualização(ões)") } else { "⟳  Verificar atualizações".to_string() };
+    let g = ui.painter().layout_no_wrap(texto, FontId::new(15.0, FontFamily::Name("semi".into())), TEXTO);
+    let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 40.0, 44.0), if ativo { Sense::click() } else { Sense::hover() });
+    let p = ui.painter();
+    let fundo = if !ativo { branco(0x10) } else if resp.hovered() { Color32::from_rgba_unmultiplied(0xFF, 0x8F, 0x3D, 0x40) } else { Color32::from_rgba_unmultiplied(0xFF, 0x8F, 0x3D, 0x22) };
+    p.rect(r, 10.0, fundo, Stroke::new(1.5, if pendentes > 0 { OURO } else { LARANJA }), egui::StrokeKind::Inside);
+    p.galley(r.center() - g.size() / 2.0, g, if ativo { TEXTO } else { CINZA });
+    if ativo { resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Confere o launcher e todos os ports e mostra o que mudou") } else { resp }
+}
+
 fn botao(ui: &mut egui::Ui, texto: &str, ativo: bool) -> bool {
     let b = egui::Button::new(RichText::new(texto).size(15.0)).min_size(vec2(170.0, 44.0)).corner_radius(10);
     ui.add_enabled(ativo, b).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
@@ -406,10 +446,21 @@ impl eframe::App for App {
         if let Some(m) = self.escolha_jogo.lock().unwrap().take() {
             self.aviso = m;
         }
-        let (ocupado, jogando, novo, erro, status) = {
-            let g = self.p.lock().unwrap();
-            (g.ocupado.clone(), g.jogando.clone(), g.launcher_novo.clone(), g.erro.clone(), g.status.clone())
+        let (ocupado, jogando, novo, erro, status, checagem, agendado, abrir_janela) = {
+            let mut g = self.p.lock().unwrap();
+            let abrir = std::mem::take(&mut g.janela);
+            (g.ocupado.clone(), g.jogando.clone(), g.launcher_novo.clone(), g.erro.clone(), g.status.clone(), g.checagem.clone(), g.agendado.clone(), abrir)
         };
+        if abrir_janela {
+            let principal = self.cfg.principal().map(|x| x.id.clone()).unwrap_or_default();
+            self.marcados = checagem
+                .iter()
+                .filter(|c| c.novidade && c.erro.is_none())
+                .map(|c| (c.id.clone(), c.id == "launcher" || c.id == principal))
+                .collect();
+            self.jogo_aberto_na_janela = jogando.is_some() || crate::jogo_aberto_algum(&self.cfg);
+            self.janela_aberta = true;
+        }
         // anima a cena (~20 qps) so com a janela a vista
         ctx.request_repaint_after(Duration::from_millis(if jogando.is_some() { 1000 } else { 50 }));
 
@@ -425,7 +476,8 @@ impl eframe::App for App {
         let rod = Rect::from_min_max(pos2(inner.min.x, inner.max.y - 26.0), inner.max);
         let corpo = Rect::from_min_max(pos2(inner.min.x, abas.max.y + 14.0), pos2(inner.max.x, rod.min.y - 10.0));
 
-        ui.scope_builder(egui::UiBuilder::new().max_rect(cab), |ui| self.cabecalho(ui, &status, novo.as_deref(), jogando.is_some()));
+        let pendentes = checagem.iter().filter(|c| c.novidade).count();
+        ui.scope_builder(egui::UiBuilder::new().max_rect(cab), |ui| self.cabecalho(ui, &status, novo.as_deref(), jogando.is_some(), ocupado.is_none(), pendentes));
         ui.scope_builder(egui::UiBuilder::new().max_rect(abas), |ui| self.barra_abas(ui));
         ui.scope_builder(egui::UiBuilder::new().max_rect(corpo), |ui| match self.aba {
             Aba::Jogar => {
@@ -450,6 +502,14 @@ impl eframe::App for App {
         });
         ui.scope_builder(egui::UiBuilder::new().max_rect(rod), |ui| {
             ui.horizontal(|ui| {
+                if !agendado.is_empty() {
+                    ui.label(RichText::new(format!("Jogo aberto: {} atualiza(m) quando ele fechar.", agendado.join(", "))).size(13.0).color(OURO));
+                    if ui.small_button("Cancelar").clicked() {
+                        self.p.lock().unwrap().agendado.clear();
+                        self.aviso = "Atualizações agendadas canceladas.".into();
+                    }
+                    ui.add_space(12.0);
+                }
                 if let Some(o) = &ocupado {
                     ui.spinner();
                     ui.label(RichText::new(o).size(13.0).color(LARANJA));
@@ -462,11 +522,14 @@ impl eframe::App for App {
                 }
             });
         });
+        if self.janela_aberta {
+            self.janela_atualizacoes(&ctx, &checagem, ocupado.is_none());
+        }
     }
 }
 
 impl App {
-    fn cabecalho(&mut self, ui: &mut egui::Ui, status: &std::collections::BTreeMap<String, String>, novo: Option<&str>, jogando: bool) {
+    fn cabecalho(&mut self, ui: &mut egui::Ui, status: &std::collections::BTreeMap<String, String>, novo: Option<&str>, jogando: bool, livre: bool, pendentes: usize) {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.horizontal(|ui| {
@@ -491,6 +554,14 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if botao(ui, "Escolher jogo...", true) {
                     self.escolher_jogo();
+                }
+                ui.add_space(4.0);
+                if botao_atualizar(ui, pendentes, livre).clicked() {
+                    if pendentes > 0 {
+                        self.p.lock().unwrap().janela = true;
+                    } else {
+                        self.verificar_atualizacoes();
+                    }
                 }
                 ui.label(RichText::new(format!("v{} · {}", env!("CARGO_PKG_VERSION"), autoatualiza::COMMIT)).size(12.0).color(CINZA));
             });
@@ -615,7 +686,7 @@ impl App {
                             x += g.size().x + 6.0;
                         }
                         p.text(pos2(x, rr.min.y + 11.0), egui::Align2::LEFT_TOP, &port.nome, FontId::new(15.5, FontFamily::Name("semi".into())), TEXTO2);
-                        let cor_res = if st.starts_with("falhou") { ERRO } else if st.starts_with("ATUALIZADO") { LARANJA } else { CINZA };
+                        let cor_res = if st.starts_with("falhou") { ERRO } else if st.starts_with("ATUALIZADO") || st.starts_with("NOVA") { LARANJA } else { CINZA };
                         let largura_fps = if fps_txt.is_empty() { 0.0 } else { 80.0 };
                         let gres = p.layout(resumo_txt, FontId::proportional(12.0), cor_res, rr.width() - 28.0 - largura_fps);
                         let gres = if gres.rows.len() > 1 {
@@ -699,9 +770,6 @@ impl App {
                             self.jogar(ctx, port.clone());
                         }
                         ui.add_space(6.0);
-                        if botao(ui, "Verificar atualizações", livre) {
-                            self.rodar(Some(port.id.clone()), false);
-                        }
                         if botao(ui, "Recompilar", livre) {
                             self.rodar(Some(port.id.clone()), true);
                         }
@@ -811,9 +879,28 @@ impl App {
             rotulo(ui, "TODOS");
             ui.horizontal_wrapped(|ui| {
                 if botao(ui, "Verificar atualizações", livre) {
-                    self.rodar(None, false);
+                    self.verificar_atualizacoes();
                 }
             });
+            rotulo(ui, "CONFIGURAÇÕES: AO ABRIR O LAUNCHER");
+            ui.horizontal_wrapped(|ui| {
+                let principal = self.cfg.principal().map(|x| x.nome.clone()).unwrap_or_else(|| "nenhum".into());
+                let mut avisar = self.cfg.so_avisar();
+                let antes = avisar;
+                ui.radio_value(&mut avisar, false, format!("Atualizar sozinho o launcher e o port principal ({principal}); os outros só aviso"));
+                ui.radio_value(&mut avisar, true, "Só avisar e abrir a janela para eu escolher");
+                if avisar != antes {
+                    let v = if avisar { "avisar" } else { "principal" };
+                    self.aviso = match crate::config::gravar_opcao(&self.raiz, "ao_abrir", &format!("\"{v}\"")) {
+                        Ok(()) => {
+                            self.cfg.ao_abrir = v.into();
+                            "Configuração salva em config\\launcher.toml.".into()
+                        }
+                        Err(e) => format!("Não consegui salvar: {e}"),
+                    };
+                }
+            });
+            ui.label(RichText::new("O port principal é o que tem principal = true em config\\launcher.toml.").size(12.0).color(SUAVE));
             rotulo(ui, "PASTAS");
             ui.horizontal_wrapped(|ui| {
                 let jogo = self.cfg.jogo(&self.raiz).and_then(|j| j.parent().map(|p| p.to_path_buf()));
@@ -931,6 +1018,110 @@ impl App {
                 }
             });
         });
+    }
+
+    fn verificar_atualizacoes(&mut self) {
+        let (c, r, pp) = (self.cfg.clone(), self.raiz.clone(), self.p.clone());
+        pp.lock().unwrap().erro = None;
+        std::thread::spawn(move || {
+            if !crate::checar_tudo(&c, &r, &pp).is_empty() {
+                pp.lock().unwrap().janela = true;
+            }
+        });
+    }
+
+    /// Janela "Atualizacoes disponiveis": o que mudou em cada item e caixas para escolher.
+    fn janela_atualizacoes(&mut self, ctx: &egui::Context, checagem: &[crate::ports::Checagem], livre: bool) {
+        let quadro = egui::Frame::new()
+            .fill(Color32::from_rgba_unmultiplied(0x14, 0x08, 0x2A, 0xF7))
+            .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(0xFF, 0x6B, 0x9D, 0x88)))
+            .corner_radius(16)
+            .inner_margin(26);
+        let mut fechar = false;
+        let mut atualizar = false;
+        let r = egui::Modal::new(egui::Id::unique("janela-atualizacoes")).frame(quadro).show(ctx, |ui| {
+            ui.set_width(660.0);
+            ui.label(semi("Atualizações", 24.0).color(TEXTO));
+            let novas = checagem.iter().filter(|c| c.novidade).count();
+            ui.label(
+                RichText::new(if novas == 0 { "Tudo em dia.".to_string() } else { format!("{novas} item(ns) com versão nova. Marque o que atualizar.") })
+                    .color(SUAVE),
+            );
+            ui.add_space(10.0);
+            egui::ScrollArea::vertical().max_height(430.0).auto_shrink([false, true]).show(ui, |ui| {
+                for c in checagem {
+                    egui::Frame::new().fill(branco(0x10)).corner_radius(12).inner_margin(egui::Margin::symmetric(14, 10)).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            if let Some(m) = self.marcados.get_mut(&c.id) {
+                                ui.checkbox(m, "");
+                            }
+                            ui.label(semi(&c.nome, 16.0).color(TEXTO));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let (t, cor) = if c.erro.is_some() {
+                                    ("não conferido".to_string(), ERRO)
+                                } else if c.novidade {
+                                    (c.commits.map(|n| format!("+{n} commit(s)")).unwrap_or_else(|| "nova versão".into()), LARANJA)
+                                } else {
+                                    ("em dia".to_string(), Color32::from_rgb(0x6B, 0xE0, 0x8A))
+                                };
+                                ui.label(RichText::new(t).size(13.0).color(cor));
+                            });
+                        });
+                        if let Some(e) = &c.erro {
+                            ui.label(RichText::new(e).size(12.0).color(ERRO));
+                        } else if c.novidade {
+                            ui.label(RichText::new(format!("instalado: {}   →   novo: {}", c.instalado, c.novo)).size(12.5).color(TEXTO2));
+                            for l in &c.resumo {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(RichText::new("•").size(12.0).color(DESTAQUE));
+                                    ui.label(RichText::new(l).size(12.0).color(SUAVE));
+                                });
+                            }
+                        } else {
+                            ui.label(RichText::new(format!("versão {}", c.novo)).size(12.0).color(SUAVE));
+                        }
+                    });
+                    ui.add_space(6.0);
+                }
+            });
+            if self.jogo_aberto_na_janela {
+                ui.add_space(6.0);
+                ui.label(RichText::new("O jogo está aberto: o que você marcar atualiza quando ele fechar. O launcher nunca fecha o jogo.").color(OURO));
+            }
+            if !livre {
+                ui.label(RichText::new("Já tem uma atualização rodando; espere ela terminar.").color(SUAVE));
+            }
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                let algum = self.marcados.values().any(|m| *m);
+                if botao_principal(ui, "Atualizar selecionados", algum && livre).clicked() {
+                    atualizar = true;
+                }
+                ui.add_space(6.0);
+                if botao(ui, "Agora não", true) {
+                    fechar = true;
+                }
+            });
+        });
+        if r.should_close() {
+            fechar = true;
+        }
+        if atualizar {
+            let ids: Vec<String> = self.marcados.iter().filter(|(_, m)| **m).map(|(k, _)| k.clone()).collect();
+            let (c, r, pp) = (self.cfg.clone(), self.raiz.clone(), self.p.clone());
+            pp.lock().unwrap().erro = None;
+            self.aviso = if self.jogo_aberto_na_janela {
+                format!("Agendado para quando o jogo fechar: {}", ids.join(", "))
+            } else {
+                format!("Atualizando: {}", ids.join(", "))
+            };
+            std::thread::spawn(move || crate::atualizar_itens(&c, &r, &pp, &ids, false));
+            fechar = true;
+        }
+        if fechar {
+            self.janela_aberta = false;
+        }
     }
 
     fn escolher_jogo(&mut self) {

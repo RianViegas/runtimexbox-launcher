@@ -32,7 +32,25 @@ fn git(f: &Ferramentas, token: Option<&str>) -> std::process::Command {
     c
 }
 
-pub fn verificar(cfg: &Config, raiz: &Raiz, f: &Ferramentas, simular: bool) -> Auto {
+/// Ultimo release publico (tag), pela API do GitHub. Token so se houver (mais limite de consultas).
+pub fn ultimo_release(cfg: &Config) -> Option<String> {
+    let repo = crate::cofre::dono_repo(&cfg.launcher.repo)?;
+    let agente = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(15))).build().new_agent();
+    let mut r = agente
+        .get(&format!("https://api.github.com/repos/{repo}/releases/latest"))
+        .header("User-Agent", "RuntimeXbox-Launcher")
+        .header("Accept", "application/vnd.github+json");
+    if let Some(t) = crate::cofre::ler() {
+        r = r.header("Authorization", &format!("Bearer {t}"));
+    }
+    let txt = r.call().ok()?.body_mut().read_to_string().ok()?;
+    let v: serde_json::Value = serde_json::from_str(&txt).ok()?;
+    v.get("tag_name")?.as_str().map(str::to_string)
+}
+
+/// Clona/busca o codigo do launcher e devolve (pasta, sha alvo, nome do alvo).
+/// Alvo: o ultimo release publico; sem release (ou sem rede para a API), a ponta do ramo.
+fn preparar(cfg: &Config, raiz: &Raiz, f: &Ferramentas) -> Result<(PathBuf, String, String), String> {
     let token = crate::cofre::ler();
     let token = token.as_deref();
     let dir = fonte(raiz);
@@ -41,27 +59,71 @@ pub fn verificar(cfg: &Config, raiz: &Raiz, f: &Ferramentas, simular: bool) -> A
         let _ = fs::create_dir_all(dir.parent().unwrap());
         let s = rodar(git(f, token).args(["clone", "--quiet", "--branch", &cfg.launcher.ramo, &cfg.launcher.repo]).arg(&dir));
         if !s.ok {
-            return Auto::Falhou(format!("clone falhou: {}", limpar(&s.texto)));
-        }
-    } else {
-        let s = rodar(git(f, token).arg("-C").arg(&dir).args(["fetch", "--quiet", "origin", &cfg.launcher.ramo]));
-        if !s.ok {
-            return Auto::Falhou(format!("fetch falhou: {}", limpar(&s.texto)));
+            return Err(format!("clone falhou: {}", limpar(&s.texto)));
         }
     }
-    let novo = rodar(cmd(&f.git).arg("-C").arg(&dir).args(["rev-parse", "--short=9", &format!("origin/{}", cfg.launcher.ramo)]))
-        .texto
-        .trim()
-        .to_string();
-    if novo.is_empty() || novo == COMMIT {
-        log(format!("launcher em dia ({COMMIT})"));
+    let s = rodar(git(f, token).arg("-C").arg(&dir).args(["fetch", "--quiet", "--tags", "--force", "origin", &cfg.launcher.ramo]));
+    if !s.ok {
+        return Err(format!("fetch falhou: {}", limpar(&s.texto)));
+    }
+    let (rf, nome) = match ultimo_release(cfg) {
+        Some(tag) => (format!("refs/tags/{tag}^{{commit}}"), tag),
+        None => (format!("origin/{}", cfg.launcher.ramo), cfg.launcher.ramo.clone()),
+    };
+    let sha = rodar(cmd(&f.git).arg("-C").arg(&dir).args(["rev-parse", &rf])).texto.trim().to_string();
+    if sha.len() < 9 {
+        return Err(format!("nao achei {nome} no repositorio"));
+    }
+    Ok((dir, sha, nome))
+}
+
+/// O exe atual ja contem o alvo? (o alvo e ancestral do commit em que este exe foi compilado)
+fn em_dia(f: &Ferramentas, dir: &Path, alvo: &str) -> bool {
+    COMMIT != "local" && rodar(cmd(&f.git).arg("-C").arg(dir).args(["merge-base", "--is-ancestor", alvo, COMMIT])).ok
+}
+
+/// Confere o launcher sem compilar.
+pub fn checar(cfg: &Config, raiz: &Raiz, f: &Ferramentas) -> crate::ports::Checagem {
+    let mut c = crate::ports::Checagem {
+        id: "launcher".into(),
+        nome: "Launcher (este programa)".into(),
+        instalado: format!("v{} ({COMMIT})", env!("CARGO_PKG_VERSION")),
+        ..Default::default()
+    };
+    match preparar(cfg, raiz, f) {
+        Err(e) => c.erro = Some(e),
+        Ok((dir, sha, nome)) => {
+            c.novo = format!("{nome} ({})", &sha[..9]);
+            c.novidade = !em_dia(f, &dir, &sha);
+            if c.novidade {
+                let (n, r) = crate::ports::diferenca(f, &dir, if COMMIT == "local" { "" } else { COMMIT }, &sha);
+                c.commits = n;
+                c.resumo = r;
+            }
+        }
+    }
+    c
+}
+
+pub fn verificar(cfg: &Config, raiz: &Raiz, f: &Ferramentas, simular: bool) -> Auto {
+    let (dir, alvo, nome) = match preparar(cfg, raiz, f) {
+        Ok(x) => x,
+        Err(e) => return Auto::Falhou(e),
+    };
+    let novo = alvo[..9].to_string();
+    if em_dia(f, &dir, &alvo) {
+        log(format!("launcher em dia ({COMMIT}; ultimo release {nome})"));
         return Auto::EmDia;
     }
-    log(format!("launcher: versao nova {novo} (esta e {COMMIT})"));
+    log(format!("launcher: versao nova {nome} {novo} (esta e {COMMIT})"));
     if simular {
         return Auto::EmDia;
     }
-    rodar(cmd(&f.git).arg("-C").arg(&dir).args(["checkout", "-q", "--detach", &format!("origin/{}", cfg.launcher.ramo)]));
+    if crate::jogo_aberto_algum(cfg) {
+        log("launcher: jogo aberto; compila quando ele fechar");
+        return Auto::Falhou("jogo aberto; fica para quando ele fechar".into());
+    }
+    rodar(cmd(&f.git).arg("-C").arg(&dir).args(["checkout", "-q", "--force", "--detach", &alvo]));
     let canal = deps::canal_do_port(&dir).unwrap_or_else(|| "stable".into());
     let tc = match deps::garantir_toolchain(f, &canal, false) {
         Ok(t) => t,

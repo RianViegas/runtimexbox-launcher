@@ -11,8 +11,12 @@
 jogo = ""
 # Port que ja vem selecionado.
 port_padrao = "larp"
-# Ao abrir: confere dependencias, atualiza o launcher e os ports.
+# Ao abrir: confere dependencias, o launcher e os ports.
 verificar_ao_abrir = true
+# O que fazer com as novidades ao abrir:
+#   "principal" = atualiza sozinho o launcher e o port principal; os outros so avisa (botao Verificar atualizacoes)
+#   "avisar"    = nao atualiza nada sozinho; abre a janela para escolher
+ao_abrir = "principal"
 # Esconde o cursor depois de N segundos sem mexer o mouse com o jogo em primeiro plano (0 desliga).
 esconder_cursor_seg = 3
 # Mede o fps de cada partida com o PresentMon (Intel) e grava em dados\fps\historico.csv.
@@ -29,6 +33,8 @@ ramo = "main"
 id = "larp"
 nome = "LarpCity"
 ativo = true
+# Port principal: vem marcado na janela de atualizacoes e e o unico atualizado sozinho ao abrir.
+principal = true
 repo = "https://github.com/larpcity/larp.git"
 repos_antigos = ["https://github.com/gamingwithhomie/larp.git"]
 ramo = "main"
