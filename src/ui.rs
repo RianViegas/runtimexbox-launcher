@@ -842,11 +842,11 @@ impl App {
             ui.add_space(4.0);
             egui::Frame::new().fill(branco(0x0D)).stroke(Stroke::new(1.0, borda())).corner_radius(12).inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                rotulo(ui, "TOKEN DO GITHUB (SÓ LEITURA, PARA O LAUNCHER SE ATUALIZAR)");
+                rotulo(ui, "TOKEN DO GITHUB (OPCIONAL, SÓ LEITURA)");
                 ui.label(RichText::new(if self.tem_token {
                     "Guardado no Gerenciador de Credenciais do Windows."
                 } else {
-                    "Nenhum: o launcher funciona normal, só não se atualiza sozinho."
+                    "Nenhum, e não precisa: o launcher se atualiza sozinho pelo repositório público. O token só aumenta o limite de consultas ao GitHub."
                 }).color(SUAVE));
                 ui.horizontal_wrapped(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut self.token).password(true).hint_text("colar o token aqui").desired_width(300.0));
@@ -907,21 +907,16 @@ impl App {
                         "Depois de cada build nova o jogo aquece ~84 mil pipelines na primeira abertura: é normal demorar.",
                     ]),
                     ("Atualizações", vec![
-                        "Ao abrir, o launcher confere cada port no repositório original, baixa o código-fonte, compila e instala.",
+                        "Ao abrir, o launcher confere a si mesmo e cada port no repositório original (públicos, sem token), baixa o código-fonte, compila e instala.",
                         "Se a compilação falhar, a versão anterior continua instalada. Nada de binário pronto.",
                         "As estrelas acendem com os ports atualizados nesta abertura.",
                     ]),
                     ("Desempenho", vec!["Cada partida é medida com o PresentMon; a aba Desempenho mostra a média por port e as últimas partidas."]),
                     ("Outro PC", vec!["A aba Compartilhar com outro PC leva o jogo pela internet (Syncthing), com o passo a passo na tela."]),
                     ("Token do GitHub (opcional)", vec![
-                        "Serve só para o launcher baixar as próprias atualizações do repositório privado. Sem ele tudo funciona, usando as fontes públicas oficiais.",
-                        "1. Entre no GitHub > foto > Settings > Developer settings > Personal access tokens > Fine-grained tokens > Generate new token.",
-                        "2. Nome: RuntimeXbox Launcher. Expiration: 90 days.",
-                        "3. Repository access: Only select repositories > escolha só runtimexbox-launcher.",
-                        "4. Permissions > Repository permissions > Contents: Read-only (Metadata: Read-only entra sozinho). Nada mais.",
-                        "5. Generate token, copie e cole em Manutenção > Token do GitHub > Salvar, depois clique em Testar (deve aparecer ok).",
-                        "O token fica no Gerenciador de Credenciais do Windows (criptografado para o seu usuário) e só vai no cabeçalho Authorization das chamadas ao GitHub. Não cole o token em chat, e-mail nem arquivo.",
-                        "Quando vencer (90 dias), gere outro do mesmo jeito e salve por cima.",
+                        "Não é preciso: o launcher se atualiza sozinho pelo repositório público, sem token.",
+                        "Só se o GitHub reclamar de limite de consultas: crie um token fine-grained (Settings > Developer settings > Fine-grained tokens), só do repositório runtimexbox-launcher, Contents: Read-only, validade de 90 dias, e salve em Manutenção > Token do GitHub > Salvar > Testar.",
+                        "O token fica no Gerenciador de Credenciais do Windows e só vai no cabeçalho Authorization das chamadas ao GitHub. Não cole em chat, e-mail nem arquivo.",
                     ]),
                     ("Configuração", vec!["Resolução, DLSS, geração de quadros, fps e a lista de ports ficam em config\\launcher.toml (Manutenção > Configuração)."]),
                 ] {

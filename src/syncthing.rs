@@ -442,7 +442,7 @@ mod testes {
 
     #[test]
     fn id() {
-        let ok = "E56OS3L-DXN26NY-XPZZEPS-CLK4N7T-HIASNJC-O5LIDTT-N64YRPW-AKBAGAM";
+        let ok = "AAAAAAA-BBBBBBB-CCCCCCC-DDDDDDD-EEEEEEE-FFFFFFF-GGGGGGG-HHHHHHH";
         assert_eq!(normalizar_id(&ok.to_lowercase().replace('-', " ")).unwrap(), ok);
         assert!(normalizar_id("ABC").is_err());
     }

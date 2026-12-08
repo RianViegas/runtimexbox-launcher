@@ -19,8 +19,8 @@ esconder_cursor_seg = 3
 medir_fps = true
 
 [launcher]
-# Repositorio PRIVADO do proprio launcher (autoatualizacao). O token so-leitura fica no
-# Gerenciador de Credenciais do Windows (botao "Token do GitHub"), nunca aqui.
+# Repositorio publico do proprio launcher (autoatualizacao pelo codigo-fonte, sem token).
+# Token opcional so no Gerenciador de Credenciais do Windows (Manutencao > Token do GitHub), nunca aqui.
 repo = "https://github.com/RianViegas/runtimexbox-launcher.git"
 ramo = "main"
 

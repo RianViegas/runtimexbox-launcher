@@ -96,20 +96,14 @@ O `build.rs` embute `recursos\icone.ico` (ou o arquivo em `RXL_ICONE`) no exe. S
 
 Na autoatualização, o launcher usa `<raiz>\launcher\icone.ico`.
 
-## Token do GitHub (autoatualização)
+## Token do GitHub (opcional)
 
-O repositório é privado, então a autoatualização precisa de um token **só-leitura**. Sem token, ela é pulada e o resto funciona.
+O repositório é público: a autoatualização baixa o código-fonte e compila **sem token**.
+O token só serve para ganhar limite de requisições no GitHub; sem ele nada muda.
 
-1. GitHub → Settings → Developer settings → **Fine-grained tokens** → Generate new token.
-2. Preencha:
-   - Repository access: *Only select repositories* → `runtimexbox-launcher`.
-   - Permissions: **Contents: Read-only**. Nada mais.
-3. No launcher, use o botão **Token do GitHub** → colar → Guardar. Outra opção:
-   ```powershell
-   Get-Clipboard | & "$env:USERPROFILE\RuntimeXbox\launcher\RuntimeXbox.exe" --token
-   ```
+Se quiser um: GitHub → Settings → Developer settings → **Fine-grained tokens**, só o repositório `runtimexbox-launcher`, **Contents: Read-only**, validade de 90 dias. Salve em **Manutenção → Token do GitHub → Salvar → Testar**.
 
-O token fica no Gerenciador de Credenciais do Windows (`RuntimeXbox/github-token`). Ele vai para o git por variável de ambiente e nunca aparece em arquivo nem em log.
+O token fica no Gerenciador de Credenciais do Windows (`RuntimeXbox-Launcher/github`). Ele vai só no cabeçalho Authorization das chamadas ao GitHub e nunca aparece em arquivo nem em log.
 
 ## Linha de comando
 

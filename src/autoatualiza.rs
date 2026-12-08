@@ -1,5 +1,6 @@
-//! Autoatualizacao do launcher pelo repositorio privado (codigo-fonte, compilado aqui).
-//! O token so-leitura vem do Gerenciador de Credenciais e vai ao git por variavel de ambiente.
+//! Autoatualizacao do launcher pelo repositorio publico (codigo-fonte, compilado aqui), sem token.
+//! Se houver um token opcional no Gerenciador de Credenciais, ele vai ao git por variavel de ambiente
+//! (so como cabecalho Authorization para github.com), nunca em arquivo nem em log.
 use crate::config::{Config, Raiz};
 use crate::deps::{self, Ferramentas};
 use crate::util::{self, cmd, log, rodar};
@@ -9,7 +10,6 @@ use std::path::{Path, PathBuf};
 pub const COMMIT: &str = env!("RXL_COMMIT");
 
 pub enum Auto {
-    SemToken,
     EmDia,
     /// novo exe instalado; reiniciar para usar
     Atualizado(String),
@@ -20,29 +20,31 @@ pub fn fonte(raiz: &Raiz) -> PathBuf {
     raiz.0.join(r"fontes\runtimexbox-launcher")
 }
 
-fn git(f: &Ferramentas, token: &str) -> std::process::Command {
+fn git(f: &Ferramentas, token: Option<&str>) -> std::process::Command {
     let mut c = cmd(&f.git);
-    for (k, v) in crate::cofre::env_git(token) {
-        c.env(k, v);
+    // repositorio publico: nunca pedir usuario/senha
+    c.env("GIT_TERMINAL_PROMPT", "0").env("GCM_INTERACTIVE", "never");
+    if let Some(t) = token {
+        for (k, v) in crate::cofre::env_git(t) {
+            c.env(k, v);
+        }
     }
     c
 }
 
 pub fn verificar(cfg: &Config, raiz: &Raiz, f: &Ferramentas, simular: bool) -> Auto {
-    let Some(token) = crate::cofre::ler() else {
-        log("launcher: sem token do GitHub no Cofre; autoatualizacao desligada (botao Token do GitHub)");
-        return Auto::SemToken;
-    };
+    let token = crate::cofre::ler();
+    let token = token.as_deref();
     let dir = fonte(raiz);
     if !dir.join(".git").is_dir() {
-        log(format!("launcher: clonando o repositorio privado em {}", dir.display()));
+        log(format!("launcher: clonando o codigo-fonte do launcher em {}", dir.display()));
         let _ = fs::create_dir_all(dir.parent().unwrap());
-        let s = rodar(git(f, &token).args(["clone", "--quiet", "--branch", &cfg.launcher.ramo, &cfg.launcher.repo]).arg(&dir));
+        let s = rodar(git(f, token).args(["clone", "--quiet", "--branch", &cfg.launcher.ramo, &cfg.launcher.repo]).arg(&dir));
         if !s.ok {
             return Auto::Falhou(format!("clone falhou: {}", limpar(&s.texto)));
         }
     } else {
-        let s = rodar(git(f, &token).arg("-C").arg(&dir).args(["fetch", "--quiet", "origin", &cfg.launcher.ramo]));
+        let s = rodar(git(f, token).arg("-C").arg(&dir).args(["fetch", "--quiet", "origin", &cfg.launcher.ramo]));
         if !s.ok {
             return Auto::Falhou(format!("fetch falhou: {}", limpar(&s.texto)));
         }
