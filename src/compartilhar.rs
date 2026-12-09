@@ -239,8 +239,12 @@ impl Tela {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("PROGRESSO").strong().color(SUAVE));
                     ui.label(RichText::new(format!("recebendo {}/s · enviando {}/s", mb(info.vel_rx), mb(info.vel_tx))).color(SUAVE));
-                    if info.pausada && ui.button("Retomar").clicked() {
-                        self.tarefa("retomando", |_| st::Api::abrir()?.pausar(false).map(|_| "Copia retomada.".into()));
+                    if info.pausada {
+                        if ui.button("Retomar").clicked() {
+                            self.tarefa("retomando", |_| st::Api::abrir()?.pausar(false).map(|_| "Copia retomada.".into()));
+                        }
+                    } else if ui.button("Parar").on_hover_text("Pausa a copia sem perder o que ja foi enviado; Retomar continua de onde parou.").clicked() {
+                        self.tarefa("parando", |_| st::Api::abrir()?.pausar(true).map(|_| "Copia parada. O que ja foi copiado fica guardado; clique Retomar para continuar.".into()));
                     }
                 });
                 for p in &info.progresso {
