@@ -17,6 +17,7 @@ const ROSA: Color32 = Color32::from_rgb(0xFF, 0x2A, 0x6D);
 const DESTAQUE: Color32 = Color32::from_rgb(0xFF, 0x4F, 0x88);
 const OURO: Color32 = Color32::from_rgb(0xFF, 0xD1, 0x66);
 const ERRO: Color32 = Color32::from_rgb(255, 120, 120);
+const SUCESSO: Color32 = Color32::from_rgb(0x7C, 0xE0, 0x9A);
 
 fn branco(a: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(255, 255, 255, a)
@@ -34,6 +35,7 @@ enum Aba {
     Desempenho,
     Manutencao,
     Ajustes,
+    Coop,
     Compartilhar,
     Ajuda,
 }
@@ -63,9 +65,17 @@ struct App {
     /// tela "Configuracoes do jogo": port em edicao e os valores na tela
     ajuste: Option<(String, crate::config::Ajustes)>,
     ajuste_msg: (String, bool),
+    /// aba Co-op: a sala aberta, as preferencias, o convite colado e a compilacao do LDR Menu
+    sala: Option<crate::coop::Sala>,
+    coop_prefs: crate::coop::Prefs,
+    coop_convite: String,
+    coop_msg: (String, bool),
+    ldr_rodando: Arc<std::sync::atomic::AtomicBool>,
+    ldr_msg: Arc<Mutex<Option<(String, bool)>>>,
 }
 
 pub fn abrir(cfg: Config, raiz: Raiz, p: Compartilhado) {
+    let coop_prefs = crate::coop::ler_prefs(&raiz);
     let sel = if cfg.port(&cfg.port_padrao).is_some() {
         cfg.port_padrao.clone()
     } else {
@@ -114,6 +124,7 @@ pub fn abrir(cfg: Config, raiz: Raiz, p: Compartilhado) {
         aba: match std::env::var("RXL_ABA").as_deref() {
             Ok("ajustes") => Aba::Ajustes,
             Ok("ajuda") => Aba::Ajuda,
+            Ok("coop") => Aba::Coop,
             _ => Aba::Jogar,
         },
         token: String::new(),
@@ -133,6 +144,12 @@ pub fn abrir(cfg: Config, raiz: Raiz, p: Compartilhado) {
         teste_token: Arc::default(),
         ajuste: None,
         ajuste_msg: (String::new(), false),
+        coop_prefs,
+        sala: None,
+        coop_convite: String::new(),
+        coop_msg: (String::new(), false),
+        ldr_rodando: Arc::default(),
+        ldr_msg: Arc::default(),
     };
     let opcoes = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -507,6 +524,10 @@ impl eframe::App for App {
                 self.compartilhar.ocultar();
                 self.aba_ajustes(ui, jogando.as_deref());
             }
+            Aba::Coop => {
+                self.compartilhar.ocultar();
+                self.aba_coop(ui, jogando.as_deref());
+            }
             Aba::Compartilhar => {
                 cartao(ui, 24.0, |ui| self.compartilhar.mostrar(ui));
             }
@@ -640,6 +661,7 @@ impl App {
                 (Aba::Desempenho, "Desempenho"),
                 (Aba::Manutencao, "Manutenção"),
                 (Aba::Ajustes, "Configurações do jogo"),
+                (Aba::Coop, "Co-op"),
                 (Aba::Compartilhar, "Compartilhar com outro PC"),
                 (Aba::Ajuda, "Como usar"),
             ] {
@@ -1024,6 +1046,11 @@ impl App {
                         "Só se o GitHub reclamar de limite de consultas: crie um token fine-grained (Settings > Developer settings > Fine-grained tokens), só do repositório runtimexbox-launcher, Contents: Read-only, validade de 90 dias, e salve em Manutenção > Token do GitHub > Salvar > Testar.",
                         "O token fica no Gerenciador de Credenciais do Windows e só vai no cabeçalho Authorization das chamadas ao GitHub. Não cole em chat, e-mail nem arquivo.",
                     ]),
+                    ("Co-op (opcional)", vec![
+                        "Aba Co-op: compile o LDR Menu uma vez (do código-fonte), ligue-o no port, crie a sala e mande o convite RX1-... ao amigo; ele cola em Entrar.",
+                        "Cada um clica em Jogar e carrega o próprio modo história. No jogo: F4 (controle: RB + seta para a esquerda) > Co-op.",
+                        "A ligação é direta entre os PCs (VPN como ZeroTier/Radmin/Tailscale, ou porta UDP liberada no roteador do anfitrião). Os PCs veem o IP um do outro.",
+                    ]),
                     ("Configurações do jogo", vec![
                         "Controle, modo de tela, resolução, limite de fps, DLSS, painel de desempenho, mouse e tela acordada: aba Configurações do jogo, por port.",
                         "Ficam em config\\launcher.toml [port.ajustes]; \"Restaurar padrão do Rian\" volta ao jeito de sempre. Mudança com o jogo aberto vale na próxima vez que ele abrir.",
@@ -1189,6 +1216,11 @@ impl App {
                     grupo(d, "TELA", "launcher: SetThreadExecutionState", |ui| {
                         ui.checkbox(&mut a.tela_acordada, "Manter a tela acordada enquanto joga");
                     });
+                    if larp {
+                        grupo(d, "LDR MENU (CO-OP)", "LAUNCHERDORAFA_MODS, LAUNCHERDORAFA_MODMENU", |ui| {
+                            ui.checkbox(&mut a.ldr_menu, "Abrir o jogo com o LDR Menu (F4 no jogo; aba Co-op)");
+                        });
+                    }
                 });
             });
             let a = self.ajuste.as_ref().unwrap().1.clone();
@@ -1224,6 +1256,221 @@ impl App {
                     ui.label(RichText::new("Jogo aberto: o que salvar agora vale na próxima vez que ele abrir.").color(OURO));
                 }
             });
+        });
+    }
+
+    fn aba_coop(&mut self, ui: &mut egui::Ui, jogando: Option<&str>) {
+        use crate::coop::{Convite, Fase, Papel, Sala};
+        use std::sync::atomic::Ordering;
+        if let Some(m) = self.ldr_msg.lock().unwrap().take() {
+            self.coop_msg = m;
+        }
+        let status = self.sala.as_ref().map(|s| s.ver());
+        if self.sala.is_some() || self.ldr_rodando.load(Ordering::SeqCst) {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+        }
+        let aberto = jogando.is_some() || crate::jogo_aberto_algum(&self.cfg);
+        let pronto = crate::ldr::pronto(&self.raiz);
+        let compilando = self.ldr_rodando.load(Ordering::SeqCst);
+        cartao(ui, 26.0, |ui| {
+            ui.label(semi("Co-op", 26.0).color(TEXTO));
+            ui.label(
+                RichText::new("Opcional. Até 4 amigos no mesmo mapa, cada um no seu modo história, com o LDR Menu no jogo. Ligação direta entre os PCs, sem servidor.")
+                    .color(SUAVE),
+            );
+            ui.add_space(8.0);
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                ui.columns(2, |c| {
+                    let [e, d] = c else { return };
+
+                    // 1) o mod
+                    grupo(e, "1. LDR MENU (O MOD DO CO-OP)", "fontes\\ldr-menu -> mods\\ldr-menu (RParagon/Launcher-do-rafa, GPL-3.0)", |ui| {
+                        ui.vertical(|ui| {
+                            match &pronto {
+                                Some(c) => ui.label(RichText::new(format!("Compilado do código-fonte (commit {}).", c.get(..9).unwrap_or(c))).color(SUCESSO)),
+                                None => ui.label(RichText::new("Ainda não compilado. Na primeira vez baixa o código (só as pastas do mod), o Haxe oficial e as dependências do Rust: uns minutos.").color(SUAVE)),
+                            };
+                            ui.add_space(4.0);
+                            let texto = if compilando { "Compilando..." } else if pronto.is_some() { "Recompilar o LDR Menu" } else { "Preparar o LDR Menu" };
+                            if botao(ui, texto, !compilando && !aberto) {
+                                self.preparar_ldr();
+                            }
+                            if aberto {
+                                ui.label(RichText::new("Jogo aberto: compile depois de fechar.").color(OURO));
+                            }
+                            ui.add_space(6.0);
+                            ui.label(RichText::new("Ligado por port (o jogo abre com o mod; desligado, o mod sai da pasta do port):").color(SUAVE));
+                            for p in self.cfg.ativos().filter(|p| p.usa_larp()).cloned().collect::<Vec<_>>() {
+                                let mut aj = p.ajustes_efetivos();
+                                if ui.checkbox(&mut aj.ldr_menu, format!("{}", p.nome)).changed() {
+                                    self.coop_msg = match crate::config::gravar_ajustes(&self.raiz, &p.id, &aj) {
+                                        Ok(()) => {
+                                            if let Some(x) = self.cfg.ports.iter_mut().find(|x| x.id == p.id) {
+                                                x.ajustes = Some(aj.clone());
+                                            }
+                                            self.ajuste = None;
+                                            let q = if aberto { " Vale na próxima vez que o jogo abrir." } else { "" };
+                                            (format!("LDR Menu {} no {}.{q}", if aj.ldr_menu { "ligado" } else { "desligado" }, p.nome), false)
+                                        }
+                                        Err(e) => (format!("Não salvei: {e}"), true),
+                                    };
+                                }
+                            }
+                        });
+                    });
+
+                    // 2) a sala
+                    grupo(e, "2. SALA", "dados\\coop.json (nome e porta)", |ui| {
+                        ui.vertical(|ui| {
+                            ui.horizontal(|ui| {
+                                ui.label("Seu nome no jogo:");
+                                ui.add_enabled(self.sala.is_none(), egui::TextEdit::singleline(&mut self.coop_prefs.nome).desired_width(180.0).char_limit(24));
+                            });
+                            match &status {
+                                None => {
+                                    ui.add_space(6.0);
+                                    ui.label(RichText::new("Criar (você é o anfitrião)").strong());
+                                    ui.horizontal(|ui| {
+                                        ui.label("Porta UDP:");
+                                        ui.add(egui::DragValue::new(&mut self.coop_prefs.porta).range(1024..=65535));
+                                        ui.label("IP público (opcional):");
+                                        ui.add(egui::TextEdit::singleline(&mut self.coop_prefs.ip_publico).desired_width(130.0).hint_text("só com a porta liberada"));
+                                    });
+                                    if botao_principal(ui, "Criar sala", true).clicked() {
+                                        let ip = self.coop_prefs.ip_publico.trim();
+                                        let ip_publico = if ip.is_empty() { Ok(None) } else { ip.parse().map(Some).map_err(|_| format!("IP público inválido: {ip}")) };
+                                        self.coop_msg = match ip_publico.and_then(|ip_publico| {
+                                            Sala::iniciar(Papel::Anfitriao { porta: self.coop_prefs.porta, ip_publico }, &self.coop_prefs.nome, crate::coop::NOME_MEMORIA)
+                                        }) {
+                                            Ok(s) => {
+                                                self.sala = Some(s);
+                                                crate::coop::salvar_prefs(&self.raiz, &self.coop_prefs);
+                                                ("Sala criada: copie o convite e mande para os amigos. Se o Windows perguntar, permita o RuntimeXbox na rede.".into(), false)
+                                            }
+                                            Err(e) => (e, true),
+                                        };
+                                    }
+                                    ui.add_space(8.0);
+                                    ui.label(RichText::new("Entrar (cole o convite do amigo)").strong());
+                                    ui.add(egui::TextEdit::multiline(&mut self.coop_convite).desired_rows(2).desired_width(f32::INFINITY).hint_text("RX1-..."));
+                                    if botao_principal(ui, "Entrar", !self.coop_convite.trim().is_empty()).clicked() {
+                                        self.coop_msg = match Convite::ler(&self.coop_convite)
+                                            .and_then(|c| Sala::iniciar(Papel::Convidado(c), &self.coop_prefs.nome, crate::coop::NOME_MEMORIA))
+                                        {
+                                            Ok(s) => {
+                                                self.sala = Some(s);
+                                                crate::coop::salvar_prefs(&self.raiz, &self.coop_prefs);
+                                                ("Procurando o anfitrião...".into(), false)
+                                            }
+                                            Err(e) => (e, true),
+                                        };
+                                    }
+                                }
+                                Some(st) => {
+                                    let (fase, cor) = match st.fase {
+                                        Fase::Anfitriao => ("Você é o anfitrião: a sala está aberta neste PC.", SUCESSO),
+                                        Fase::Entrando => ("Procurando o anfitrião (tenta a cada segundo)...", OURO),
+                                        Fase::NaSala => ("Na sala.", SUCESSO),
+                                        Fase::SemResposta => ("Sem resposta do anfitrião há mais de 10 s; tentando de novo...", OURO),
+                                        Fase::Fora => ("Fora da sala.", SUAVE),
+                                    };
+                                    ui.label(RichText::new(fase).color(cor));
+                                    ui.label(RichText::new(format!("Código da sala: {}  (o mesmo aparece no jogo e no PC dos amigos)", st.codigo)).monospace());
+                                    if let Some(a) = &st.aviso {
+                                        ui.label(RichText::new(a).color(ERRO));
+                                    }
+                                    if !st.convite.is_empty() {
+                                        ui.add_space(4.0);
+                                        ui.label(RichText::new(&st.convite).monospace().size(13.0).color(TEXTO));
+                                        if botao(ui, "Copiar convite", true) {
+                                            ui.ctx().copy_text(st.convite.clone());
+                                            self.coop_msg = ("Convite copiado. Mande só para quem você conhece.".into(), false);
+                                        }
+                                    }
+                                    ui.add_space(4.0);
+                                    for j in &st.jogadores {
+                                        let quem = if j.eu { format!("{} (você)", j.nome) } else { j.nome.clone() };
+                                        let papel = if j.lugar == 0 { " · anfitrião" } else { "" };
+                                        let jogo = if j.jogo { "no jogo com o LDR Menu" } else { "fora do jogo" };
+                                        ui.label(RichText::new(format!("• {quem}{papel} — {jogo}")).color(if j.jogo { SUCESSO } else { TEXTO }));
+                                    }
+                                    if !st.jogo_vivo {
+                                        ui.label(RichText::new("Abra o jogo com o LDR Menu ligado (Jogar). O launcher precisa ficar aberto durante a partida.").color(SUAVE));
+                                    }
+                                    ui.add_space(4.0);
+                                    if botao(ui, "Sair da sala", true) {
+                                        self.sala = None;
+                                        self.coop_msg = ("Você saiu da sala.".into(), false);
+                                    }
+                                }
+                            }
+                            let (m, erro) = &self.coop_msg;
+                            if !m.is_empty() {
+                                ui.add_space(4.0);
+                                ui.label(RichText::new(m).color(if *erro { ERRO } else { SUCESSO }));
+                            }
+                        });
+                    });
+
+                    // tutorial, ligacao e privacidade
+                    grupo(d, "COMO JOGAR", "", |ui| {
+                        ui.vertical(|ui| {
+                            for l in [
+                                "1. Compile o LDR Menu (uma vez) e ligue-o no port. Os amigos fazem o mesmo no launcher deles.",
+                                "2. Um cria a sala e manda o convite RX1-... (WhatsApp ou Discord). Os outros colam em Entrar.",
+                                "3. Cada um clica em Jogar e carrega o próprio modo história.",
+                                "4. No jogo: F4 (controle: RB + seta para a esquerda) > Co-op > o nome do amigo: ir até ele, pegar carona ou marcar no mapa.",
+                                "O amigo só aparece a menos de 150 m; nas cenas da história ele some e volta depois.",
+                                "O launcher fica aberto (minimizado) durante a partida: é ele que liga o jogo à sala.",
+                            ] {
+                                ui.label(l);
+                            }
+                        });
+                    });
+                    grupo(d, "LIGAÇÃO ENTRE OS PCS", "", |ui| {
+                        ui.vertical(|ui| {
+                            ui.label("Sem servidor: os amigos falam direto com o PC do anfitrião (UDP, cifrado com a chave do convite).");
+                            ui.label("• Mais fácil: todos na mesma VPN (ZeroTier, Radmin VPN ou Tailscale). O convite já leva o IP da VPN.");
+                            ui.label(format!("• Sem VPN: o anfitrião libera a porta UDP {} no roteador para este PC e informa o IP público antes de criar a sala.", self.coop_prefs.porta));
+                            ui.label("• Na primeira vez o Firewall do Windows pergunta: clique em Permitir (rede privada).");
+                            ui.label("• Quem tem a melhor internet cria a sala.");
+                        });
+                    });
+                    egui::Frame::new()
+                        .fill(Color32::from_rgba_unmultiplied(0xFF, 0xB0, 0x3B, 0x18))
+                        .stroke(Stroke::new(1.0, OURO))
+                        .corner_radius(12)
+                        .inner_margin(egui::Margin::symmetric(16, 12))
+                        .show(d, |ui| {
+                            ui.set_width(ui.available_width());
+                            rotulo(ui, "PRIVACIDADE");
+                            ui.label("O anfitrião e os amigos veem o IP um do outro (o convite leva os IPs do anfitrião). Mande o convite só para quem você conhece; quem tem o convite entra na sala enquanto ela estiver aberta.");
+                        });
+                });
+            });
+        });
+    }
+
+    fn preparar_ldr(&mut self) {
+        use std::sync::atomic::Ordering;
+        if self.ldr_rodando.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let (r, rodando, msg) = (self.raiz.clone(), self.ldr_rodando.clone(), self.ldr_msg.clone());
+        let f = self.p.lock().unwrap().ferramentas.clone();
+        self.coop_msg = ("Compilando o LDR Menu (acompanhe no log da aba Manutenção)...".into(), false);
+        std::thread::spawn(move || {
+            let git = f.as_ref().map(|f| f.git.clone()).filter(|g| !g.as_os_str().is_empty()).unwrap_or_else(|| "git".into());
+            let cargo = f.as_ref().map(|f| f.cargo.clone()).filter(|c| !c.as_os_str().is_empty()).unwrap_or_else(|| util::cargo_bin().join("cargo.exe"));
+            let r2 = match crate::ldr::preparar(&r, &git, &cargo) {
+                Ok(m) => (m, false),
+                Err(e) => {
+                    util::log(format!("LDR Menu: {e}"));
+                    (format!("LDR Menu não compilou: {e}"), true)
+                }
+            };
+            *msg.lock().unwrap() = Some(r2);
+            rodando.store(false, Ordering::SeqCst);
         });
     }
 

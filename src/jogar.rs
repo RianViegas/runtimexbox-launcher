@@ -46,6 +46,20 @@ pub fn jogar(cfg: &Config, port: &Port, raiz: &Raiz, presentmon: Option<&Path>) 
             }
         }
     }
+    // LDR Menu (co-op): poe ou tira do port; sem ele compilado, o jogo abre sem o mod.
+    if port.usa_larp() {
+        match crate::ldr::aplicar(port, raiz, &jogo, aj.ldr_menu) {
+            Ok(vars) => {
+                for (k, v) in vars {
+                    c.env(k, v);
+                }
+            }
+            Err(e) => {
+                log(format!("LDR Menu: {e}; o jogo abre sem ele"));
+                c.env("LAUNCHERDORAFA_MODS", "0");
+            }
+        }
+    }
     let log_run = dados.join("ultimo-run.log");
     let saida = fs::File::create(&log_run).map_err(|e| e.to_string())?;
     let erro = saida.try_clone().map_err(|e| e.to_string())?;

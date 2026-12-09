@@ -103,6 +103,8 @@ pub struct Ajustes {
     pub painel: bool,
     pub esconder_mouse: bool,
     pub tela_acordada: bool,
+    /// LDR Menu (mod menu com o co-op), compilado do codigo-fonte; desligado por padrao.
+    pub ldr_menu: bool,
 }
 
 impl Default for Ajustes {
@@ -123,6 +125,7 @@ impl Ajustes {
             painel: true,
             esconder_mouse: true,
             tela_acordada: true,
+            ldr_menu: false,
         }
     }
 
@@ -143,6 +146,7 @@ impl Ajustes {
             painel: v("LARP_PERF_OVERLAY").is_some_and(|s| !matches!(s.as_str(), "" | "0" | "off")),
             esconder_mouse: true,
             tela_acordada: true,
+            ldr_menu: false,
         }
     }
 
@@ -204,6 +208,7 @@ pub fn gravar_ajustes(raiz: &Raiz, id: &str, a: &Ajustes) -> Result<(), String> 
     aj["painel"] = value(a.painel);
     aj["esconder_mouse"] = value(a.esconder_mouse);
     aj["tela_acordada"] = value(a.tela_acordada);
+    aj["ldr_menu"] = value(a.ldr_menu);
     t.insert("ajustes", Item::Table(aj));
     let novo = doc.to_string();
     toml::from_str::<Config>(&novo).map_err(|e| format!("ajustes nao gravados (config ficaria invalida): {e}"))?;

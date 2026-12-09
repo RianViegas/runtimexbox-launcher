@@ -58,6 +58,23 @@ O progresso (%, GB e velocidade) vem da API REST local (`127.0.0.1:8384`), com a
 
 Num PC zerado, basta copiar o `RuntimeXbox.exe` para ele, receber o jogo por essa tela e deixar o launcher compilar os ports.
 
+## Co-op (opcional, desligado por padrão)
+
+Aba **Co-op**: até 4 amigos no mesmo mapa, cada um no próprio modo história.
+
+- **LDR Menu**: o botão *Preparar o LDR Menu* baixa só as pastas `mods/zrox` e `mods/rafa-loader` do
+  [Launcher do Rafa](https://github.com/RParagon/Launcher-do-rafa) no commit fixo `c1b0c15`, o Haxe 4.3.7
+  oficial (sha256 conferido) e compila tudo do código-fonte em `fontes\ldr-menu` (menu.gfx incluído).
+  Nada pronto de terceiros é baixado. Liga/desliga por port; desligado, o carregador sai da pasta do jogo.
+- **Sala**: um cria a sala e manda o convite `RX1-...`; os outros colam em *Entrar*. Ligação direta UDP
+  (porta 47810, ChaCha20-Poly1305 com a chave do convite), sem servidor: use a mesma VPN
+  (ZeroTier, Radmin, Tailscale) ou libere a porta no roteador do anfitrião.
+- **No jogo**: F4 (controle: RB + seta para a esquerda) > Co-op.
+- **Privacidade**: os PCs veem o IP um do outro; o convite leva os IPs do anfitrião.
+
+Créditos: a ponte com o jogo segue o protocolo do Launcher do Rafa (MIT), reescrita em Rust. O LDR Menu e o
+Z-ROX são GPL-3.0: compilados no seu PC a partir do código original e não redistribuídos por este repositório.
+
 ## Estrutura no PC
 
 ```

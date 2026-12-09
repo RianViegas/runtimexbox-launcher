@@ -239,7 +239,7 @@ fn vswhere(args: &[&str]) -> Option<String> {
     s.texto.lines().map(str::trim).find(|l| !l.is_empty()).filter(|_| s.ok).map(String::from)
 }
 
-fn achar_vs_cpp() -> Option<String> {
+pub(crate) fn achar_vs_cpp() -> Option<String> {
     if fingir("vs") {
         return None;
     }
