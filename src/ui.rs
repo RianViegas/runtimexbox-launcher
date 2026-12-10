@@ -70,6 +70,8 @@ struct App {
     coop_msg: (String, bool),
     ldr_rodando: Arc<std::sync::atomic::AtomicBool>,
     ldr_msg: Arc<Mutex<Option<(String, bool)>>>,
+    /// jogo aberto? conferido a cada 2 s numa thread (tasklist e lento demais para cada quadro)
+    jogo_aberto: Arc<std::sync::atomic::AtomicBool>,
 }
 
 pub fn abrir(cfg: Config, raiz: Raiz, p: Compartilhado) {
@@ -85,6 +87,14 @@ pub fn abrir(cfg: Config, raiz: Raiz, p: Compartilhado) {
     if cfg.verificar_ao_abrir {
         let (c, r, pp) = (cfg.clone(), raiz.clone(), p.clone());
         std::thread::spawn(move || crate::ao_abrir(&c, &r, &pp));
+    }
+    let jogo_aberto: Arc<std::sync::atomic::AtomicBool> = Arc::default();
+    {
+        let (c, a) = (cfg.clone(), jogo_aberto.clone());
+        std::thread::spawn(move || loop {
+            a.store(crate::jogo_aberto_algum(&c), std::sync::atomic::Ordering::Relaxed);
+            std::thread::sleep(Duration::from_secs(2));
+        });
     }
     // So para conferir o visual da janela de atualizacoes sem rede (prints): RXL_DEMO=atualizacoes.
     if std::env::var("RXL_DEMO").as_deref() == Ok("atualizacoes") {
@@ -142,6 +152,7 @@ pub fn abrir(cfg: Config, raiz: Raiz, p: Compartilhado) {
         coop_msg: (String::new(), false),
         ldr_rodando: Arc::default(),
         ldr_msg: Arc::default(),
+        jogo_aberto,
     };
     let opcoes = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -369,9 +380,12 @@ fn botao_atualizar(ui: &mut egui::Ui, pendentes: usize, ativo: bool) -> egui::Re
     if ativo { resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Confere o launcher e todos os ports e mostra o que mudou") } else { resp }
 }
 
+const TAM_BOTAO: [f32; 2] = [220.0, 44.0];
+
 fn botao(ui: &mut egui::Ui, texto: &str, ativo: bool) -> bool {
-    let b = egui::Button::new(RichText::new(texto).size(15.0)).min_size(vec2(170.0, 44.0)).corner_radius(10);
-    ui.add_enabled(ativo, b).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+    // todos do mesmo tamanho: tela limpa e alinhada
+    let b = egui::Button::new(RichText::new(texto).size(15.0)).corner_radius(10);
+    ui.add_enabled_ui(ativo, |ui| ui.add_sized(TAM_BOTAO, b)).inner.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
 /// "RUNTIME XBOX" em gradiente dourado->laranja->rosa, com brilho rosa.
@@ -478,7 +492,7 @@ impl eframe::App for App {
                 .filter(|c| c.novidade && c.erro.is_none())
                 .map(|c| (c.id.clone(), c.id == "launcher" || c.id == principal))
                 .collect();
-            self.jogo_aberto_na_janela = jogando.is_some() || crate::jogo_aberto_algum(&self.cfg);
+            self.jogo_aberto_na_janela = jogando.is_some() || self.jogo_aberto.load(std::sync::atomic::Ordering::Relaxed);
             self.janela_aberta = true;
         }
         // anima a cena (~20 qps) so com a janela a vista
@@ -933,10 +947,7 @@ impl App {
                 if botao(ui, "Criar atalhos", true) {
                     self.aviso = criar_atalhos().unwrap_or_else(|e| format!("atalhos: {e}"));
                 }
-                if ui.add_enabled(livre, egui::Button::new("Desinstalar Syncthing").min_size(vec2(100.0, 36.0)))
-                    .on_hover_text("Para o Syncthing, tira do início do Windows, desinstala e guarda a configuração em arquivo\\syncthing. Não mexe no jogo.")
-                    .clicked()
-                {
+                if botao(ui, "Desinstalar Syncthing", livre) {
                     let arq = self.raiz.0.join(r"arquivo\syncthing");
                     let jogo = self.cfg.jogo(&self.raiz).and_then(|j| j.parent().map(|p| p.to_path_buf()));
                     self.aviso = "Desinstalando o Syncthing; o resultado aparece no registro abaixo.".into();
@@ -954,7 +965,7 @@ impl App {
                 }).color(SUAVE));
                 ui.horizontal_wrapped(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut self.token).password(true).hint_text("colar o token aqui").desired_width(300.0));
-                    if ui.add_enabled(!self.token.trim().is_empty(), egui::Button::new("Salvar").min_size(vec2(100.0, 36.0))).clicked() {
+                    if botao(ui, "Salvar token", !self.token.trim().is_empty()) {
                         self.aviso = match cofre::gravar(&self.token) {
                             Ok(()) => "Token salvo no Gerenciador de Credenciais do Windows.".into(),
                             Err(e) => e,
@@ -965,7 +976,7 @@ impl App {
                     }
                     let testando = self.teste_token.lock().unwrap().as_deref() == Some("testando...");
                     let pode = (self.tem_token || !self.token.trim().is_empty()) && !testando;
-                    if ui.add_enabled(pode, egui::Button::new("Testar").min_size(vec2(100.0, 36.0))).clicked() {
+                    if botao(ui, "Testar token", pode) {
                         let token = if self.token.trim().is_empty() { cofre::ler().unwrap_or_default() } else { self.token.trim().to_string() };
                         let (saida, url, ctx) = (self.teste_token.clone(), self.cfg.launcher.repo.clone(), ui.ctx().clone());
                         *saida.lock().unwrap() = Some("testando...".into());
@@ -975,7 +986,7 @@ impl App {
                             ctx.request_repaint();
                         });
                     }
-                    if ui.add_enabled(self.tem_token, egui::Button::new("Apagar").min_size(vec2(100.0, 36.0))).clicked() {
+                    if botao(ui, "Apagar token", self.tem_token) {
                         cofre::apagar();
                         self.tem_token = false;
                         *self.teste_token.lock().unwrap() = None;
@@ -1057,7 +1068,7 @@ impl App {
         }
         let salvo = port.ajustes_efetivos();
         let larp = port.usa_larp();
-        let aberto = jogando.is_some() || crate::jogo_aberto_algum(&self.cfg);
+        let aberto = jogando.is_some() || self.jogo_aberto.load(std::sync::atomic::Ordering::Relaxed);
         cartao(ui, 26.0, |ui| {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
@@ -1082,6 +1093,10 @@ impl App {
                 ui.columns(3, |c| {
                     let [e, m, d] = c else { return };
                     if larp {
+                        grupo(e, "CONSOLE", "larp run --console", |ui| {
+                            chip(ui, &mut a.console, "series-x".to_string(), "Series X (4K, 16 GB+ de VRAM)");
+                            chip(ui, &mut a.console, "series-s".to_string(), "Series S (1080p, mais leve)");
+                        });
                         grupo(e, "CONTROLE / BOTÕES NA TELA", "LARP_PROMPTS", |ui| {
                             for (v, t) in [("playstation", "PlayStation"), ("xbox", "Xbox"), ("keys", "Teclado e mouse")] {
                                 chip(ui, &mut a.controle, v.to_string(), t);
@@ -1175,7 +1190,7 @@ impl App {
         if self.sala.is_some() || self.ldr_rodando.load(Ordering::SeqCst) {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
         }
-        let aberto = jogando.is_some() || crate::jogo_aberto_algum(&self.cfg);
+        let aberto = jogando.is_some() || self.jogo_aberto.load(std::sync::atomic::Ordering::Relaxed);
         let pronto = crate::ldr::pronto(&self.raiz);
         let compilando = self.ldr_rodando.load(Ordering::SeqCst);
         cartao(ui, 26.0, |ui| {

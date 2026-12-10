@@ -89,6 +89,8 @@ pub struct Port {
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Ajustes {
+    /// larp run --console: "series-x" (saida 4K, mais memoria de video) | "series-s" (1080p, mais leve)
+    pub console: String,
     /// LARP_PROMPTS: "playstation" | "xbox" | "keys"
     pub controle: String,
     /// LARP_DISPLAY_MODE: "borderless" (com LARP_BORDERLESS_EXACT=1) | "windowed"
@@ -117,6 +119,7 @@ impl Ajustes {
     /// Como o Rian joga hoje (referencia\Iniciar-Larp.ps1).
     pub fn padrao_rian() -> Self {
         Ajustes {
+            console: "series-x".into(),
             controle: "playstation".into(),
             tela: "borderless".into(),
             resolucao: "1440p".into(),
@@ -134,6 +137,7 @@ impl Ajustes {
         let p = Ajustes::padrao_rian();
         let v = |k: &str| env.get(k).map(|s| s.trim().to_ascii_lowercase());
         Ajustes {
+            console: p.console.clone(),
             controle: v("LARP_PROMPTS").filter(|s| ["playstation", "xbox", "keys"].contains(&s.as_str())).unwrap_or(p.controle),
             tela: if v("LARP_DISPLAY_MODE").as_deref() == Some("windowed") { "windowed".into() } else { p.tela },
             resolucao: match v("LARP_RESOLUTION").as_deref() {
@@ -200,6 +204,7 @@ pub fn gravar_ajustes(raiz: &Raiz, id: &str, a: &Ajustes) -> Result<(), String> 
         .find(|t| t.get("id").and_then(|v| v.as_str()) == Some(id))
         .ok_or(format!("port {id} nao esta no launcher.toml"))?;
     let mut aj = Table::new();
+    aj["console"] = value(a.console.as_str());
     aj["controle"] = value(a.controle.as_str());
     aj["tela"] = value(a.tela.as_str());
     aj["resolucao"] = value(a.resolucao.as_str());

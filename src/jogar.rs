@@ -30,9 +30,19 @@ pub fn jogar(cfg: &Config, port: &Port, raiz: &Raiz, presentmon: Option<&Path>) 
 
     let mut c = util::cmd(&exe);
     c.current_dir(exe.parent().unwrap());
-    for a in &port.args {
-        c.arg(port.expandir(a, raiz, Some(&jogo)));
+    let mut args: Vec<String> = port.args.iter().map(|a| port.expandir(a, raiz, Some(&jogo))).collect();
+    // Series S ou X escolhido em Configuracoes do jogo: troca o valor de --console (ou acrescenta).
+    if let (true, Some(a)) = (port.usa_larp(), &port.ajustes) {
+        if matches!(a.console.as_str(), "series-x" | "series-s") {
+            match args.iter().position(|x| x == "--console") {
+                Some(i) if i + 1 < args.len() => args[i + 1] = a.console.clone(),
+                Some(_) => args.push(a.console.clone()),
+                None if args.first().map(String::as_str) == Some("run") => args.extend(["--console".into(), a.console.clone()]),
+                None => {}
+            }
+        }
     }
+    c.args(&args);
     for (k, v) in &port.env {
         c.env(k, port.expandir(v, raiz, Some(&jogo)));
     }
