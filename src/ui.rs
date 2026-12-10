@@ -933,6 +933,15 @@ impl App {
                 if botao(ui, "Criar atalhos", true) {
                     self.aviso = criar_atalhos().unwrap_or_else(|e| format!("atalhos: {e}"));
                 }
+                if ui.add_enabled(livre, egui::Button::new("Desinstalar Syncthing").min_size(vec2(100.0, 36.0)))
+                    .on_hover_text("Para o Syncthing, tira do início do Windows, desinstala e guarda a configuração em arquivo\\syncthing. Não mexe no jogo.")
+                    .clicked()
+                {
+                    let arq = self.raiz.0.join(r"arquivo\syncthing");
+                    let jogo = self.cfg.jogo(&self.raiz).and_then(|j| j.parent().map(|p| p.to_path_buf()));
+                    self.aviso = "Desinstalando o Syncthing; o resultado aparece no registro abaixo.".into();
+                    std::thread::spawn(move || desinstalar_syncthing(&arq, jogo.as_deref()));
+                }
             });
             ui.add_space(4.0);
             egui::Frame::new().fill(branco(0x0D)).stroke(Stroke::new(1.0, borda())).corner_radius(12).inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
@@ -1523,6 +1532,33 @@ impl App {
             ctx2.send_viewport_cmd(egui::ViewportCommand::Focus);
             ctx2.request_repaint();
         });
+    }
+}
+
+/// Remove o Syncthing deste PC (sobra da antiga aba Compartilhar): para o processo, tira a tarefa
+/// e a chave Run de inicio, desinstala pelo winget e move binario, config e marcadores da pasta do
+/// jogo para `arq` (nada e apagado). Cada passo vai para o log.
+fn desinstalar_syncthing(arq: &std::path::Path, jogo: Option<&std::path::Path>) {
+    let aspas = |p: &std::path::Path| p.display().to_string().replace('\'', "''");
+    let raiz = arq.parent().and_then(|p| p.parent()).map(aspas).unwrap_or_default();
+    let jogo = jogo.map(aspas).unwrap_or_default();
+    let script = format!(
+        r#"$ErrorActionPreference = 'Continue'; $arq = '{arq}'; New-Item -ItemType Directory -Force $arq | Out-Null
+Get-Process syncthing -EA 0 | Stop-Process -Force; Start-Sleep 2
+if (Get-Process syncthing -EA 0) {{ 'processo: nao parou' }} else {{ 'processo: parado' }}
+Get-ScheduledTask -EA 0 | ? {{ $_.TaskName -match 'yncthing' }} | % {{ Unregister-ScheduledTask -TaskName $_.TaskName -Confirm:$false; "tarefa removida: $($_.TaskName)" }}
+$k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'; (Get-ItemProperty $k -EA 0).PSObject.Properties | ? {{ $_.Name -match 'yncthing' }} | % {{ Remove-ItemProperty $k -Name $_.Name; "inicio removido: $($_.Name)" }}
+Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup" -EA 0 | ? Name -match 'yncthing' | % {{ Move-Item $_.FullName $arq -Force; "atalho de inicio arquivado: $($_.Name)" }}
+if ((winget list --id Syncthing.Syncthing --accept-source-agreements 2>$null | Out-String) -match 'Syncthing\.Syncthing') {{ winget uninstall --id Syncthing.Syncthing --silent --accept-source-agreements | Out-Null; "winget: desinstalado (codigo $LASTEXITCODE)" }} else {{ 'winget: nao estava instalado' }}
+$b = '{raiz}\ferramentas\syncthing'; if ('{raiz}' -and (Test-Path $b)) {{ Move-Item $b "$arq\binario" -Force; 'binario arquivado' }}
+if (Test-Path "$env:LOCALAPPDATA\Syncthing") {{ Move-Item "$env:LOCALAPPDATA\Syncthing" "$arq\config-$(Get-Date -f yyyyMMdd-HHmmss)" -Force; 'configuracao arquivada' }}
+$j = '{jogo}'; if ($j) {{ foreach ($x in '.stignore','.stfolder') {{ if (Test-Path "$j\$x") {{ Move-Item "$j\$x" $arq -Force; "marcador arquivado: $x" }} }} }}
+'Syncthing removido. Copia guardada em ' + $arq"#,
+        arq = aspas(arq)
+    );
+    let s = util::rodar(util::cmd("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", &script]));
+    for l in s.texto.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        util::log(format!("syncthing: {l}"));
     }
 }
 
