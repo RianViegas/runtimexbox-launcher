@@ -478,6 +478,9 @@ impl eframe::App for App {
             self.lido_hist = Instant::now();
         }
         if let Some(m) = self.escolha_jogo.lock().unwrap().take() {
+            if let Ok(c) = crate::config::carregar(&self.raiz) {
+                self.cfg = c;
+            }
             self.aviso = m;
         }
         let (ocupado, jogando, novo, erro, status, checagem, agendado, abrir_janela) = {
@@ -1533,11 +1536,15 @@ impl App {
             if arq.is_empty() {
                 return;
             }
-            let destino = raiz.config().join("jogo-exe.txt");
-            let msg = match std::fs::write(&destino, &arq) {
-                Ok(()) if usa_toml => format!("Gravado em config\\jogo-exe.txt, mas o campo jogo do launcher.toml tem prioridade: {arq}"),
+            // raiz.config() e o arquivo launcher.toml; o txt fica na pasta config ao lado dele.
+            let pasta = raiz.0.join("config");
+            let destino = pasta.join("jogo-exe.txt");
+            let gravado = std::fs::create_dir_all(&pasta).and_then(|_| std::fs::write(&destino, &arq)).map_err(|e| format!("Não consegui gravar {}: {e}", destino.display()));
+            // O campo jogo do launcher.toml tem prioridade: atualiza ele tambem.
+            let gravado = gravado.and_then(|_| if usa_toml { crate::config::gravar_jogo(&raiz, &arq) } else { Ok(()) });
+            let msg = match gravado {
                 Ok(()) => format!("Jogo escolhido: {arq}"),
-                Err(e) => format!("Não consegui gravar {}: {e}", destino.display()),
+                Err(e) => e,
             };
             util::log(&msg);
             *saida.lock().unwrap() = Some(msg);

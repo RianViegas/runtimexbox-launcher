@@ -205,6 +205,16 @@ impl Port {
     }
 }
 
+/// Troca o campo `jogo` do launcher.toml, mantendo comentarios e o resto do arquivo.
+pub fn gravar_jogo(raiz: &Raiz, caminho: &str) -> Result<(), String> {
+    use toml_edit::{DocumentMut, value};
+    let arq = raiz.config();
+    let txt = fs::read_to_string(&arq).map_err(|e| format!("{}: {e}", arq.display()))?;
+    let mut doc: DocumentMut = txt.parse().map_err(|e| format!("{}: {e}", arq.display()))?;
+    doc["jogo"] = value(caminho);
+    fs::write(&arq, doc.to_string()).map_err(|e| format!("Não consegui gravar {}: {e}", arq.display()))
+}
+
 /// Grava [port.ajustes] do port `id` no launcher.toml, mantendo comentarios e o resto do arquivo.
 pub fn gravar_ajustes(raiz: &Raiz, id: &str, a: &Ajustes) -> Result<(), String> {
     use toml_edit::{DocumentMut, Item, Table, value};
