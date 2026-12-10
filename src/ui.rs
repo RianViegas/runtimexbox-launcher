@@ -1106,9 +1106,14 @@ impl App {
                             chip(ui, &mut a.tela, "borderless".to_string(), "Tela cheia sem borda");
                             chip(ui, &mut a.tela, "windowed".to_string(), "Janela");
                         });
-                        grupo(e, "RESOLUÇÃO", "LARP_RESOLUTION", |ui| {
-                            for (v, t) in [("1440p", "1440p"), ("1080p", "1080p"), ("4k", "4K")] {
-                                chip(ui, &mut a.resolucao, v.to_string(), t);
+                        grupo(e, "RESOLUÇÃO DE SAÍDA", "LARP_RESOLUTION", |ui| {
+                            if a.console == "series-s" {
+                                // Series S sai sempre em 1080p (o larp ignora 1440p e 4K nele).
+                                ui.add_enabled_ui(false, |ui| chip(ui, &mut "1080p".to_string(), "1080p".to_string(), "1080p (fixa no Series S)"));
+                            } else {
+                                for (v, t) in [("4k", "4K (padrão do Series X)"), ("1440p", "1440p (menos VRAM)"), ("1080p", "1080p")] {
+                                    chip(ui, &mut a.resolucao, v.to_string(), t);
+                                }
                             }
                         });
                         grupo(m, "LIMITE DE FPS (1 A 1000)", "LARP_FRAME_RATE", |ui| {
@@ -1119,9 +1124,26 @@ impl App {
                                 }
                             }
                         });
-                        grupo(m, "DLSS", "LARP_UPSCALER, LARP_UPSCALER_SCALE, LARP_FRAME_GENERATION, LARP_FRAME_GENERATOR", |ui| {
-                            chip(ui, &mut a.dlss, true, "Escala 0.5 + geração de quadros 2x");
+                        grupo(m, "DLSS (ESCALA DE RENDER)", "LARP_UPSCALER, LARP_UPSCALER_SCALE", |ui| {
                             chip(ui, &mut a.dlss, false, "Desligado");
+                            for (v, t) in [("quality", "Qualidade (0.67)"), ("balanced", "Equilibrado (0.58)"), ("performance", "Desempenho (0.5)")] {
+                                let sel = a.dlss && a.escala == v;
+                                let b = egui::Button::selectable(sel, t).min_size(vec2(48.0, 30.0)).corner_radius(8);
+                                if ui.add(b).clicked() {
+                                    a.dlss = true;
+                                    a.escala = v.to_string();
+                                }
+                            }
+                        });
+                        grupo(m, "GERAÇÃO DE QUADROS (FRAME GEN)", "LARP_FRAME_GENERATION, LARP_FRAME_GENERATOR=dlss", |ui| {
+                            ui.add_enabled_ui(a.dlss, |ui| {
+                                for (v, t) in [("off", "Desligada"), ("2x", "2x"), ("3x", "3x"), ("4x", "4x")] {
+                                    chip(ui, &mut a.frame_gen, v.to_string(), t);
+                                }
+                            });
+                            if !a.dlss {
+                                ui.label(RichText::new("Precisa do DLSS ligado.").color(SUAVE));
+                            }
                         });
                         grupo(m, "PAINEL DE DESEMPENHO", "LARP_PERF_OVERLAY, LARP_PERF_COMPACT, LARP_PANEL_CORNER", |ui| {
                             chip(ui, &mut a.painel, true, "Compacto, canto superior direito");

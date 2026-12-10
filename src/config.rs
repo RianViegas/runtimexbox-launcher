@@ -99,8 +99,12 @@ pub struct Ajustes {
     pub resolucao: String,
     /// LARP_FRAME_RATE: 1 a 1000
     pub fps: u32,
-    /// DLSS escala 0.5 + geracao de quadros 2x DLSS; false desliga os dois
+    /// DLSS ligado (LARP_UPSCALER=dlss); false desliga o DLSS e a geracao de quadros
     pub dlss: bool,
+    /// LARP_UPSCALER_SCALE: "quality" | "balanced" | "performance"
+    pub escala: String,
+    /// LARP_FRAME_GENERATION com DLSS: "off" | "2x" | "3x" | "4x" (so com DLSS ligado)
+    pub frame_gen: String,
     /// Painel de desempenho compacto no canto superior direito
     pub painel: bool,
     pub esconder_mouse: bool,
@@ -125,6 +129,8 @@ impl Ajustes {
             resolucao: "1440p".into(),
             fps: 100,
             dlss: true,
+            escala: "performance".into(),
+            frame_gen: "off".into(),
             painel: true,
             esconder_mouse: true,
             tela_acordada: true,
@@ -147,6 +153,12 @@ impl Ajustes {
             },
             fps: v("LARP_FRAME_RATE").and_then(|s| s.parse().ok()).filter(|n| (1..=1000).contains(n)).unwrap_or(p.fps),
             dlss: v("LARP_UPSCALER").as_deref() == Some("dlss"),
+            escala: match v("LARP_UPSCALER_SCALE").as_deref() {
+                Some("quality" | "0.667" | "0.67") => "quality".into(),
+                Some("balanced" | "0.58") => "balanced".into(),
+                _ => p.escala,
+            },
+            frame_gen: v("LARP_FRAME_GENERATION").filter(|s| ["2x", "3x", "4x"].contains(&s.as_str())).unwrap_or(p.frame_gen),
             painel: v("LARP_PERF_OVERLAY").is_some_and(|s| !matches!(s.as_str(), "" | "0" | "off")),
             esconder_mouse: true,
             tela_acordada: true,
@@ -160,16 +172,17 @@ impl Ajustes {
             ("LARP_PROMPTS", self.controle.clone()),
             ("LARP_DISPLAY_MODE", self.tela.clone()),
             ("LARP_BORDERLESS_EXACT", if self.tela == "borderless" { "1" } else { "0" }.into()),
-            ("LARP_RESOLUTION", self.resolucao.clone()),
+            // Series S sai sempre em 1080p; a resolucao escolhida so vale no Series X.
+            ("LARP_RESOLUTION", if self.console == "series-s" { "1080p".into() } else { self.resolucao.clone() }),
             ("LARP_FRAME_RATE", self.fps.clamp(1, 1000).to_string()),
         ];
         if self.dlss {
-            v.extend([
-                ("LARP_UPSCALER", "dlss".into()),
-                ("LARP_UPSCALER_SCALE", "0.5".into()),
-                ("LARP_FRAME_GENERATION", "2x".into()),
-                ("LARP_FRAME_GENERATOR", "dlss".into()),
-            ]);
+            v.extend([("LARP_UPSCALER", "dlss".into()), ("LARP_UPSCALER_SCALE", self.escala.clone())]);
+            if matches!(self.frame_gen.as_str(), "2x" | "3x" | "4x") {
+                v.extend([("LARP_FRAME_GENERATION", self.frame_gen.clone()), ("LARP_FRAME_GENERATOR", "dlss".into())]);
+            } else {
+                v.push(("LARP_FRAME_GENERATION", "off".into()));
+            }
         } else {
             v.extend([("LARP_UPSCALER", "off".into()), ("LARP_FRAME_GENERATION", "off".into())]);
         }
@@ -210,6 +223,8 @@ pub fn gravar_ajustes(raiz: &Raiz, id: &str, a: &Ajustes) -> Result<(), String> 
     aj["resolucao"] = value(a.resolucao.as_str());
     aj["fps"] = value(a.fps.clamp(1, 1000) as i64);
     aj["dlss"] = value(a.dlss);
+    aj["escala"] = value(a.escala.as_str());
+    aj["frame_gen"] = value(a.frame_gen.as_str());
     aj["painel"] = value(a.painel);
     aj["esconder_mouse"] = value(a.esconder_mouse);
     aj["tela_acordada"] = value(a.tela_acordada);
@@ -458,6 +473,21 @@ mod testes {
         assert_eq!(v["LARP_FRAME_RATE"], "144");
         assert_eq!(v["LARP_UPSCALER"], "off");
         assert_eq!(v["LARP_FRAME_GENERATION"], "off");
+        // DLSS e frame gen separados; Series S fixa a saida em 1080p
+        let mut b = super::Ajustes::padrao_rian();
+        b.escala = "quality".into();
+        b.frame_gen = "3x".into();
+        b.console = "series-s".into();
+        b.resolucao = "4k".into();
+        let w: std::collections::BTreeMap<_, _> = b.variaveis().into_iter().collect();
+        assert_eq!(w["LARP_UPSCALER_SCALE"], "quality");
+        assert_eq!(w["LARP_FRAME_GENERATION"], "3x");
+        assert_eq!(w["LARP_FRAME_GENERATOR"], "dlss");
+        assert_eq!(w["LARP_RESOLUTION"], "1080p");
+        b.frame_gen = "off".into();
+        let w: std::collections::BTreeMap<_, _> = b.variaveis().into_iter().collect();
+        assert_eq!(w["LARP_FRAME_GENERATION"], "off");
+        assert!(!w.contains_key("LARP_FRAME_GENERATOR"));
         assert_eq!(v["LARP_DISPLAY_MODE"], "windowed");
         assert_eq!(v["LARP_BORDERLESS_EXACT"], "0");
         let _ = std::fs::remove_dir_all(&d);
