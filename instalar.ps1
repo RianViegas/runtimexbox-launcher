@@ -8,7 +8,7 @@
 # O que faz: baixa RuntimeXbox.exe do ultimo release, confere o sha256 publicado junto, instala em
 # %LOCALAPPDATA%\RuntimeXbox\launcher (por usuario, sem admin e fora do OneDrive), guarda o exe anterior
 # em dados\backup-launcher-<data>, cria os atalhos na Area de Trabalho e no Iniciar e abre o launcher.
-# O proprio launcher segue com o resto (Git, Rust, Build Tools, Syncthing, ports).
+# O proprio launcher segue com o resto (Git, Rust, Build Tools, ports).
 param(
     [string]$Pasta = (Join-Path $env:LOCALAPPDATA 'RuntimeXbox'),
     [string]$Icone = '',

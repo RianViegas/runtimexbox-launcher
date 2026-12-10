@@ -1,6 +1,6 @@
 [package]
 name = "runtimexbox"
-version = "1.4.1"
+version = "1.5.0"
 edition = "2024"
 rust-version = "1.98"
 description = "Launcher pessoal dos ports de GTA VI (RuntimeXbox): atualiza, compila do codigo-fonte e joga."
@@ -13,7 +13,6 @@ path = "src/main.rs"
 [dependencies]
 chacha20poly1305 = "0.10"
 eframe = { version = "0.38.0", default-features = false, features = ["default_fonts", "glow", "clipboard"] }
-qrcode = { version = "0.15.0", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"

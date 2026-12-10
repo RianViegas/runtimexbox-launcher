@@ -36,7 +36,6 @@ enum Aba {
     Manutencao,
     Ajustes,
     Coop,
-    Compartilhar,
     Ajuda,
 }
 
@@ -51,7 +50,6 @@ struct App {
     lido_hist: Instant,
     icone_ok: bool,
     aviso: String,
-    compartilhar: crate::compartilhar::Tela,
     cena: Option<Cena>,
     inicio: Instant,
     hover_estrelas: Option<Instant>,
@@ -88,10 +86,6 @@ pub fn abrir(cfg: Config, raiz: Raiz, p: Compartilhado) {
         let (c, r, pp) = (cfg.clone(), raiz.clone(), p.clone());
         std::thread::spawn(move || crate::ao_abrir(&c, &r, &pp));
     }
-    {
-        let r = raiz.clone();
-        std::thread::spawn(move || crate::syncthing::religar_se_configurado(&r));
-    }
     // So para conferir o visual da janela de atualizacoes sem rede (prints): RXL_DEMO=atualizacoes.
     if std::env::var("RXL_DEMO").as_deref() == Ok("atualizacoes") {
         let item = |id: &str, nome: &str, inst: &str, novo: &str, n: Option<usize>, resumo: &[&str]| crate::ports::Checagem {
@@ -114,7 +108,6 @@ pub fn abrir(cfg: Config, raiz: Raiz, p: Compartilhado) {
         g.janela = true;
     }
     let historico = fps::historico(&raiz);
-    let compartilhar = crate::compartilhar::Tela::nova(raiz.clone(), cfg.jogo(&raiz));
     let app = App {
         cfg,
         raiz,
@@ -132,7 +125,6 @@ pub fn abrir(cfg: Config, raiz: Raiz, p: Compartilhado) {
         lido_hist: Instant::now(),
         icone_ok: false,
         aviso: String::new(),
-        compartilhar,
         cena: None,
         inicio: Instant::now(),
         hover_estrelas: None,
@@ -508,33 +500,12 @@ impl eframe::App for App {
         ui.scope_builder(egui::UiBuilder::new().max_rect(cab), |ui| self.cabecalho(ui, &status, novo.as_deref(), jogando.is_some(), ocupado.is_none(), pendentes));
         ui.scope_builder(egui::UiBuilder::new().max_rect(abas), |ui| self.barra_abas(ui));
         ui.scope_builder(egui::UiBuilder::new().max_rect(corpo), |ui| match self.aba {
-            Aba::Jogar => {
-                self.compartilhar.ocultar();
-                self.aba_jogar(ui, &ctx, &status, ocupado.as_deref(), jogando.as_deref());
-            }
-            Aba::Desempenho => {
-                self.compartilhar.ocultar();
-                self.aba_desempenho(ui);
-            }
-            Aba::Manutencao => {
-                self.compartilhar.ocultar();
-                self.aba_manutencao(ui, ocupado.as_deref(), jogando.as_deref());
-            }
-            Aba::Ajustes => {
-                self.compartilhar.ocultar();
-                self.aba_ajustes(ui, jogando.as_deref());
-            }
-            Aba::Coop => {
-                self.compartilhar.ocultar();
-                self.aba_coop(ui, jogando.as_deref());
-            }
-            Aba::Compartilhar => {
-                cartao(ui, 24.0, |ui| self.compartilhar.mostrar(ui));
-            }
-            Aba::Ajuda => {
-                // le o ID deste PC no Syncthing para o tutorial "PC novo"
-                self.aba_ajuda(ui);
-            }
+            Aba::Jogar => self.aba_jogar(ui, &ctx, &status, ocupado.as_deref(), jogando.as_deref()),
+            Aba::Desempenho => self.aba_desempenho(ui),
+            Aba::Manutencao => self.aba_manutencao(ui, ocupado.as_deref(), jogando.as_deref()),
+            Aba::Ajustes => self.aba_ajustes(ui, jogando.as_deref()),
+            Aba::Coop => self.aba_coop(ui, jogando.as_deref()),
+            Aba::Ajuda => self.aba_ajuda(ui),
         });
         ui.scope_builder(egui::UiBuilder::new().max_rect(rod), |ui| {
             ui.horizontal(|ui| {
@@ -662,7 +633,6 @@ impl App {
                 (Aba::Manutencao, "Manutenção"),
                 (Aba::Ajustes, "Configurações do jogo"),
                 (Aba::Coop, "Co-op"),
-                (Aba::Compartilhar, "Compartilhar com outro PC"),
                 (Aba::Ajuda, "Como usar"),
             ] {
                 let g = ui.painter().layout_no_wrap(nome.into(), FontId::proportional(17.0), TEXTO);
@@ -1022,11 +992,8 @@ impl App {
     }
 
     fn aba_ajuda(&mut self, ui: &mut egui::Ui) {
-        let meu_id = self.compartilhar.meu_id();
         cartao(ui, 28.0, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                self.tutorial_pc_novo(ui, &meu_id);
-                ui.add_space(14.0);
                 for (t, linhas) in [
                     ("Jogar", vec![
                         "Escolha o port à esquerda e clique em ▶ Jogar. O jogo abre em tela cheia.",
@@ -1040,7 +1007,6 @@ impl App {
                         "As estrelas acendem com os ports atualizados nesta abertura.",
                     ]),
                     ("Desempenho", vec!["Cada partida é medida com o PresentMon; a aba Desempenho mostra a média por port e as últimas partidas."]),
-                    ("Outro PC", vec!["A aba Compartilhar com outro PC leva o jogo pela internet (Syncthing), com o passo a passo na tela."]),
                     ("Token do GitHub (opcional)", vec![
                         "Não é preciso: o launcher se atualiza sozinho pelo repositório público, sem token.",
                         "Só se o GitHub reclamar de limite de consultas: crie um token fine-grained (Settings > Developer settings > Fine-grained tokens), só do repositório runtimexbox-launcher, Contents: Read-only, validade de 90 dias, e salve em Manutenção > Token do GitHub > Salvar > Testar.",
@@ -1066,75 +1032,6 @@ impl App {
                     ui.add_space(10.0);
                 }
             });
-        });
-    }
-
-    /// "Levar para um PC novo": passo a passo copiavel, com o comando de instalacao e o ID deste PC.
-    fn tutorial_pc_novo(&mut self, ui: &mut egui::Ui, meu_id: &str) {
-        let id = if meu_id.is_empty() { "(ainda sem ID: aba Compartilhar com outro PC > Compartilhar este PC)" } else { meu_id };
-        let texto = passo_a_passo_pc_novo(id);
-        egui::Frame::new().fill(branco(0x0D)).stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(0xFF, 0x8F, 0x3D, 0x66))).corner_radius(12).inner_margin(egui::Margin::symmetric(18, 14)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(semi("Levar o jogo para um PC novo", 20.0).color(LARANJA));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(egui::Button::new("Copiar passo a passo").min_size(vec2(170.0, 34.0)).corner_radius(10)).clicked() {
-                        ui.ctx().copy_text(texto.clone());
-                        self.aviso = "Passo a passo copiado.".into();
-                    }
-                });
-            });
-            ui.add_space(6.0);
-            let passo = |ui: &mut egui::Ui, n: &str, f: &mut dyn FnMut(&mut egui::Ui)| {
-                ui.horizontal_top(|ui| {
-                    let (r, _) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
-                    ret_gradiente(ui.painter(), r, 13.0, ROSA, LARANJA, 1.0);
-                    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, n, FontId::new(14.0, FontFamily::Name("semi".into())), Color32::WHITE);
-                    ui.add_space(6.0);
-                    ui.vertical(|ui| f(ui));
-                });
-                ui.add_space(8.0);
-            };
-            let mut copiou_cmd = false;
-            let mut copiou_id = false;
-            passo(ui, "1", &mut |ui| {
-                ui.label("No PC novo, abra o PowerShell (tecla Windows, digite PowerShell, Enter) e cole:");
-                ui.horizontal_wrapped(|ui| {
-                    egui::Frame::new().fill(Color32::from_rgba_unmultiplied(0x0B, 0x04, 0x18, 0xB0)).corner_radius(8).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
-                        ui.label(RichText::new(COMANDO_INSTALAR).monospace().size(13.0).color(TEXTO));
-                    });
-                    if ui.add(egui::Button::new(RichText::new("Copiar comando").strong().color(Color32::WHITE)).fill(ROSA).min_size(vec2(150.0, 32.0)).corner_radius(8)).clicked() {
-                        copiou_cmd = true;
-                    }
-                });
-                ui.label(RichText::new("O launcher abre sozinho e instala Git, Rust, Build Tools e Syncthing. Aceite o aviso do Windows (UAC) quando aparecer.").color(SUAVE));
-            });
-            passo(ui, "2", &mut |ui| {
-                ui.label("No PC novo: aba Compartilhar com outro PC > Receber de outro PC. Escolha a pasta do jogo (precisa de 210 GB livres), copie o ID do PC novo e cole o ID deste PC (o de origem):");
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(id).monospace().size(13.0).strong().color(if meu_id.is_empty() { OURO } else { Color32::WHITE }));
-                    if !meu_id.is_empty() && ui.small_button("Copiar ID").clicked() {
-                        copiou_id = true;
-                    }
-                });
-            });
-            passo(ui, "3", &mut |ui| {
-                ui.label("Neste PC (o de jogos): aba Compartilhar com outro PC > Conectar a outro PC > cole o ID do PC novo.");
-            });
-            passo(ui, "4", &mut |ui| {
-                ui.label("Acompanhe o progresso na mesma aba e deixe os dois PCs ligados até 100%. Se desligar, continua de onde parou.");
-            });
-            passo(ui, "5", &mut |ui| {
-                ui.label("No fim, o launcher do PC novo acha o jogo, compila o port e o Jogar funciona.");
-            });
-            if copiou_cmd {
-                ui.ctx().copy_text(COMANDO_INSTALAR.into());
-                self.aviso = "Comando copiado: cole no PowerShell do PC novo.".into();
-            }
-            if copiou_id {
-                ui.ctx().copy_text(meu_id.into());
-                self.aviso = "ID deste PC copiado.".into();
-            }
         });
     }
 
@@ -1627,23 +1524,6 @@ impl App {
             ctx2.request_repaint();
         });
     }
-}
-
-/// Tabela no estilo do DataGrid antigo: cabecalho suave, linhas alternadas. `larga` = coluna mais larga.
-const COMANDO_INSTALAR: &str = "irm https://raw.githubusercontent.com/RianViegas/runtimexbox-launcher/main/instalar.ps1 | iex";
-
-/// Texto do botao "Copiar passo a passo" (para mandar a quem vai montar o PC novo).
-fn passo_a_passo_pc_novo(id: &str) -> String {
-    format!(
-        "Runtime Xbox: levar o jogo para um PC novo\r\n\r\n\
-         1. No PC novo, abra o PowerShell (tecla Windows, digite PowerShell, Enter) e cole:\r\n   {COMANDO_INSTALAR}\r\n   \
-         O launcher abre sozinho e instala Git, Rust, Build Tools e Syncthing. Aceite o aviso do Windows (UAC).\r\n\
-         2. No PC novo: aba Compartilhar com outro PC > Receber de outro PC. Escolha a pasta do jogo (precisa de 210 GB livres), \
-         copie o ID do PC novo e cole o ID do PC de origem:\r\n   {id}\r\n\
-         3. No PC de jogos: aba Compartilhar com outro PC > Conectar a outro PC > cole o ID do PC novo.\r\n\
-         4. Acompanhe o progresso e deixe os dois PCs ligados ate 100%. Se desligar, continua de onde parou.\r\n\
-         5. No fim, o launcher do PC novo acha o jogo, compila o port e o Jogar funciona.\r\n"
-    )
 }
 
 /// Um bloco da tela de configuracoes: titulo, opcoes e, em texto pequeno, a variavel que muda.

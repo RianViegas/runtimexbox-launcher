@@ -10,7 +10,7 @@ Cole no PowerShell (sem admin):
 irm https://raw.githubusercontent.com/RianViegas/runtimexbox-launcher/main/instalar.ps1 | iex
 ```
 
-Ele baixa o `RuntimeXbox.exe` do [último release](https://github.com/RianViegas/runtimexbox-launcher/releases/latest), confere o sha256, instala em `%LOCALAPPDATA%\RuntimeXbox`, cria os atalhos na Área de Trabalho e no Iniciar e abre o launcher. O launcher instala o resto (Git, Rust, Build Tools, ports) e a aba **Compartilhar com outro PC > Receber** traz o jogo de outro PC.
+Ele baixa o `RuntimeXbox.exe` do [último release](https://github.com/RianViegas/runtimexbox-launcher/releases/latest), confere o sha256, instala em `%LOCALAPPDATA%\RuntimeXbox`, cria os atalhos na Área de Trabalho e no Iniciar e abre o launcher. O launcher instala o resto (Git, Rust, Build Tools, ports).
 
 Com um ícone seu para os atalhos (o exe publicado usa um ícone neutro):
 
@@ -42,21 +42,6 @@ O exe do release é compilado pelo GitHub Actions a partir do código da tag (`.
    - mede o fps com o PresentMon e grava em `dados\fps\historico.csv`.
 
 > Depois de cada build nova o jogo aquece ~84 mil pipelines na primeira abertura. Isso é normal.
-
-## Compartilhar com outro PC
-
-A tela **Compartilhar com outro PC** (card no fim da lista de ports) leva a pasta do jogo (~210 GB) para outro PC pela internet, com Syncthing. O tutorial está na própria tela.
-
-| Botão | O que faz |
-|---|---|
-| Baixar Syncthing 2.2.0 | Baixa o zip fixado do release oficial `syncthing/syncthing`, confere o sha256 com o `sha256sum.txt.asc` do mesmo release e extrai em `ferramentas\syncthing`. Mostra a versão e o resultado da conferência. |
-| Compartilhar este PC | Instala o Syncthing se faltar (winget; sem winget, o release oficial). Liga o início com o Windows (tarefa `RuntimeXbox-Syncthing` ou a chave Run do usuário). Compartilha a pasta como `sendonly` (id `gta6-jogo`). Mostra o ID grande, com Copiar e QR code. |
-| Conectar a outro PC | Adiciona o ID colado e libera a pasta para ele. |
-| Receber de outro PC | Lado do PC novo. Instala o Syncthing, confere se há pelo menos ~215 GB livres e cria a pasta como `receiveonly` no caminho escolhido. Se o tamanho real passar do espaço livre, a cópia é pausada. |
-
-O progresso (%, GB e velocidade) vem da API REST local (`127.0.0.1:8384`), com a chave lida do `config.xml` do Syncthing. A chave nunca vai para log. Quando a cópia termina, o launcher grava `config\jogo-exe.txt` sozinho.
-
-Num PC zerado, basta copiar o `RuntimeXbox.exe` para ele, receber o jogo por essa tela e deixar o launcher compilar os ports.
 
 ## Co-op (opcional, desligado por padrão)
 
