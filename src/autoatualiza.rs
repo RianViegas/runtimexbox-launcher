@@ -135,9 +135,11 @@ pub fn verificar(cfg: &Config, raiz: &Raiz, f: &Ferramentas, simular: bool) -> A
     if icone.is_file() {
         c.env("RXL_ICONE", &icone);
     }
-    let (ok, ult) = util::rodar_longo(&mut c, &raiz.dados().join("build-launcher.log"), "launcher");
+    let log_build = raiz.dados().join("build-launcher.log");
+    let (ok, _) = util::rodar_longo(&mut c, &log_build, "launcher");
     if !ok {
-        return Auto::Falhou(format!("compilacao falhou, segue a versao atual: {}", ult.last().cloned().unwrap_or_default()));
+        let d = util::diagnosticar_build(&std::fs::read_to_string(&log_build).unwrap_or_default());
+        return Auto::Falhou(format!("compilacao falhou, segue a versao atual: {}", d.resumo(&log_build)));
     }
     match trocar_exe(&dir.join(r"target\release\RuntimeXbox.exe"), raiz) {
         Ok(()) => Auto::Atualizado(novo),

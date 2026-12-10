@@ -174,7 +174,104 @@ pub fn rodar_longo(c: &mut Command, arquivo_log: &Path, prefixo: &str) -> (bool,
     let _ = t1.join();
     let _ = t2.join();
     let ok = filho.wait().map(|s| s.success()).unwrap_or(false);
+    if !ok {
+        let d = diagnosticar_build(&fs::read_to_string(arquivo_log).unwrap_or_default());
+        for l in &d.causas {
+            log(format!("{prefixo}: causa: {l}"));
+        }
+        if let Some(dica) = &d.dica {
+            log(format!("{prefixo}: dica: {dica}"));
+        }
+        log(format!("{prefixo}: log completo em {}", arquivo_log.display()));
+    }
     (ok, ultimas.into_iter().collect())
+}
+
+/// Resumo de uma compilacao que falhou: as linhas que explicam a causa e uma dica de correcao.
+#[derive(Debug, Default)]
+pub struct Diagnostico {
+    pub causas: Vec<String>,
+    pub dica: Option<String>,
+}
+
+impl Diagnostico {
+    /// Texto curto para a tela: primeira causa e a dica.
+    pub fn resumo(&self, log: &Path) -> String {
+        let causa = self.causas.first().cloned().unwrap_or_else(|| "sem detalhe no log".into());
+        match &self.dica {
+            Some(d) => format!("{causa} | {d} | log: {}", log.display()),
+            None => format!("{causa} | log: {}", log.display()),
+        }
+    }
+}
+
+/// Le a saida do cargo e separa o que explica a falha. O cargo termina com
+/// "could not compile X due to 1 previous error", que nao diz nada: a causa real
+/// (linker, bloqueio do Windows, antivirus) aparece antes.
+pub fn diagnosticar_build(texto: &str) -> Diagnostico {
+    let generica = |t: &str| t.starts_with("error: could not compile") || t.starts_with("warning:");
+    let mut causas: Vec<String> = Vec::new();
+    let mut apos_caused = false;
+    for l in texto.lines() {
+        let t = l.trim();
+        if t.is_empty() {
+            continue;
+        }
+        if t == "Caused by:" {
+            apos_caused = true;
+            continue;
+        }
+        let relevante = std::mem::take(&mut apos_caused)
+            || (t.starts_with("error") && !generica(t))
+            || t.contains("os error")
+            || t.contains("LNK")
+            || t.contains("fatal error")
+            || t.contains("note: link.exe")
+            || t.contains("note: the msvc targets");
+        if relevante {
+            let mut s: String = t.chars().take(220).collect();
+            if s.len() < t.len() {
+                s.push_str("...");
+            }
+            if !causas.contains(&s) {
+                causas.push(s);
+            }
+        }
+    }
+    // Causas mais especificas (Caused by, os error, LNK) ficam na frente.
+    causas.sort_by_key(|c| {
+        if c.contains("os error") || c.contains("LNK") || c.contains("link.exe") {
+            0
+        } else if c.starts_with("error") {
+            2
+        } else {
+            1
+        }
+    });
+    causas.truncate(8);
+    let b = texto.to_lowercase();
+    let dica = if b.contains("os error 4551") || b.contains("application control") || b.contains("controle de aplicativo") {
+        Some("o Controle Inteligente de Aplicativos do Windows bloqueou o build; desligue em Seguranca do Windows > Controle de aplicativos e navegador e tente de novo")
+    } else if b.contains("os error 225") || b.contains("virus") {
+        Some("o antivirus bloqueou o build; crie uma exclusao da pasta RuntimeXbox no Defender e tente de novo")
+    } else if b.contains("linker `link.exe` not found") || b.contains("link.exe` not found") || b.contains("msvc targets depend on the msvc linker") {
+        Some("falta o compilador C++ (VS Build Tools); reinstale pela Manutencao ou reinicie o Windows se acabou de instalar")
+    } else if b.contains("lnk1181") || b.contains("kernel32.lib") || b.contains("cannot open input file") {
+        Some("falta o Windows SDK no VS Build Tools; reinstale o C++ pela Manutencao")
+    } else if b.contains("lnk1104") || b.contains("os error 5") || b.contains("access is denied") || b.contains("acesso negado") {
+        Some("arquivo bloqueado (antivirus ou programa aberto); feche o jogo, crie exclusao da pasta RuntimeXbox no Defender e tente de novo")
+    } else if b.contains("os error 32") {
+        Some("arquivo em uso por outro programa; feche o jogo e o launcher antigo e tente de novo")
+    } else if b.contains("os error 112") || b.contains("not enough space") || b.contains("espaco insuficiente") {
+        Some("disco cheio; libere espaco e tente de novo")
+    } else if b.contains("lock file") && b.contains("needs to be updated") {
+        Some("o Cargo.lock do repositorio esta desatualizado; espere o proximo commit do autor")
+    } else if b.contains("could not resolve host") || b.contains("failed to download") || b.contains("spurious network error") {
+        Some("falha de rede ao baixar dependencias; confira a internet e tente de novo")
+    } else {
+        None
+    };
+    Diagnostico { causas, dica: dica.map(String::from) }
 }
 
 /// Copia uma pasta inteira (sobrescreve arquivos com o mesmo nome).
@@ -265,6 +362,19 @@ pub fn assinatura(arquivo: &Path) -> Option<String> {
 #[cfg(test)]
 mod testes {
     use super::*;
+    #[test]
+    fn diagnostico_linker_e_bloqueio() {
+        let linker = "   Compiling num-traits v0.2.19\nerror: linker `link.exe` not found\n  |\n  = note: program not found\nnote: the msvc targets depend on the msvc linker but `link.exe` was not found\nerror: could not compile `num-traits` (build script) due to 1 previous error\n";
+        let d = diagnosticar_build(linker);
+        assert_eq!(d.causas[0], "error: linker `link.exe` not found");
+        assert!(d.causas.iter().all(|c| !c.starts_with("error: could not compile")));
+        assert!(d.dica.unwrap().contains("VS Build Tools"));
+        let sac = "error: failed to run custom build command for `num-traits v0.2.19`\n\nCaused by:\n  could not execute process `build-script-build` (never executed)\n\nCaused by:\n  An Application Control policy has blocked this file. (os error 4551)\n";
+        let d = diagnosticar_build(sac);
+        assert!(d.causas[0].contains("os error 4551"));
+        assert!(d.dica.unwrap().contains("Controle Inteligente"));
+        assert!(diagnosticar_build("error: algo estranho\n").dica.is_none());
+    }
     #[test]
     fn b64() {
         assert_eq!(base64(b"x-access-token:abc"), "eC1hY2Nlc3MtdG9rZW46YWJj");

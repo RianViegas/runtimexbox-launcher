@@ -128,9 +128,10 @@ pub fn atualizar(cfg: &Config, port: &Port, raiz: &Raiz, f: &Ferramentas, forcar
         if let Some(d) = &f.dxc {
             c.env("DXC", d);
         }
-        let (ok, ult) = util::rodar_longo(&mut c, &log_build, id);
+        let (ok, _) = util::rodar_longo(&mut c, &log_build, id);
         if !ok {
-            return Err(ult.iter().rev().take(6).rev().cloned().collect::<Vec<_>>().join(" | "));
+            let d = util::diagnosticar_build(&fs::read_to_string(&log_build).unwrap_or_default());
+            return Err(d.resumo(&log_build));
         }
         let exe = fonte.join(&port.exe);
         let novo_exe = fs::metadata(&exe).and_then(|m| m.modified()).map(|m| m >= t0).unwrap_or(false);
