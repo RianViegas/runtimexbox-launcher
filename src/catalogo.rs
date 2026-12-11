@@ -316,6 +316,15 @@ pub fn incluir(raiz: &Raiz, cfg: &Config, entrada: &str, nome: Option<&str>) -> 
             if !m.runtimes.is_empty() {
                 t["runtimes"] = value(arr(&m.runtimes));
             }
+            // Pastas geradas pelo build (ex.: target\shader-replace); sem elas forks do larp
+            // fecham na hora ("no replacement shaders"). Se o fork nao gerar, a instalacao so avisa.
+            if !m.copiar.is_empty() {
+                let mut a = Array::new();
+                for [de, para] in &m.copiar {
+                    a.push(arr(&[de.clone(), para.clone()]));
+                }
+                t["copiar"] = value(a);
+            }
             if !m.env.is_empty() {
                 let mut e = Table::new();
                 for (k, v) in &m.env {
@@ -469,6 +478,8 @@ mod testes {
         let p = cfg2.port(&id).unwrap();
         assert!(!p.ativo);
         assert_eq!(p.repo, "https://github.com/skuza-oss/vodka.git");
+        let principal = cfg.ports.iter().find(|x| x.principal).or(cfg.ports.first()).unwrap();
+        assert_eq!(p.copiar, principal.copiar, "leva as pastas do build (shader-replace)");
         assert!(incluir(&raiz, &cfg2, "skuza-oss/vodka", None).is_err());
         gravar_ativo(&raiz, &id, true).unwrap();
         assert!(crate::config::carregar(&raiz).unwrap().port(&id).unwrap().ativo);
