@@ -7,19 +7,23 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 // Sistema visual compartilhado por todas as abas e pelo modal.
-const FUNDO: Color32 = Color32::from_rgb(16, 19, 23);
-const SUPERFICIE: Color32 = Color32::from_rgb(25, 30, 36);
-const ELEVADO: Color32 = Color32::from_rgb(34, 41, 48);
-const LINHA: Color32 = Color32::from_rgb(53, 63, 71);
-const TEXTO: Color32 = Color32::from_rgb(242, 246, 248);
-const TEXTO2: Color32 = Color32::from_rgb(221, 227, 232);
-const SUAVE: Color32 = Color32::from_rgb(164, 176, 186);
-const CINZA: Color32 = Color32::from_rgb(136, 150, 161);
-const DESTAQUE: Color32 = Color32::from_rgb(152, 230, 180);
-const ACENTO_FUNDO: Color32 = Color32::from_rgb(40, 66, 54);
-const OURO: Color32 = Color32::from_rgb(235, 195, 111);
-const ERRO: Color32 = Color32::from_rgb(246, 143, 143);
-const SUCESSO: Color32 = DESTAQUE;
+// Paleta das versoes ate a 1.8.2 (roxo escuro, rosa e laranja), a pedido do dono.
+// Superficies translucidas (pre-multiplicadas) deixam a cena de fundo aparecer, como antes.
+const FUNDO: Color32 = Color32::from_rgb(0x0E, 0x06, 0x20);
+const SUPERFICIE: Color32 = Color32::from_rgba_premultiplied(4, 1, 8, 0x59); // 0x0B0418 a 35%
+const ELEVADO: Color32 = Color32::from_rgba_premultiplied(15, 8, 27, 0x8C); // 0x1B0E30 a 55%
+const LINHA: Color32 = Color32::from_rgba_premultiplied(102, 43, 63, 0x66); // 0xFF6B9D a 40%
+const TEXTO: Color32 = Color32::from_rgb(0xF4, 0xEC, 0xF7);
+const TEXTO2: Color32 = Color32::from_rgb(0xE6, 0xE8, 0xEC);
+const SUAVE: Color32 = Color32::from_rgb(0xB9, 0xA6, 0xC9);
+const CINZA: Color32 = Color32::from_rgb(0x8A, 0x93, 0xA3);
+const DESTAQUE: Color32 = Color32::from_rgb(0xFF, 0x4F, 0x88);
+const ACENTO_FUNDO: Color32 = Color32::from_rgba_premultiplied(176, 29, 75, 0xB0); // 0xFF2A6D a 69%
+const OURO: Color32 = Color32::from_rgb(0xFF, 0xD1, 0x66);
+const ERRO: Color32 = Color32::from_rgb(255, 120, 120);
+const SUCESSO: Color32 = Color32::from_rgb(0x7C, 0xE0, 0x9A);
+const AZUL: Color32 = Color32::from_rgb(0x3B, 0x9C, 0xF5);
+const VIOLETA: Color32 = Color32::from_rgb(0x7B, 0x6C, 0xF6);
 const PASSO: f32 = 8.0;
 
 fn branco(a: u8) -> Color32 {
@@ -282,7 +286,7 @@ fn estilo(ctx: &egui::Context) {
     let mut v = egui::Visuals::dark();
     v.override_text_color = Some(TEXTO2);
     v.panel_fill = Color32::TRANSPARENT;
-    v.window_fill = SUPERFICIE;
+    v.window_fill = Color32::from_rgba_unmultiplied(0x0E, 0x06, 0x20, 0xF2);
     v.window_stroke = Stroke::new(1.0, LINHA);
     v.extreme_bg_color = branco(0x14);
     v.faint_bg_color = branco(0x0D);
@@ -365,7 +369,7 @@ fn linha_status(ui: &mut egui::Ui, texto: &str, cor: Color32) {
 
 /// Acao primaria: contraste alto e foco/teclado fornecidos pelo egui.
 fn botao_principal(ui: &mut egui::Ui, texto: &str, ativo: bool) -> egui::Response {
-    ui.add_enabled(ativo, egui::Button::new(semi(texto, 17.0).color(FUNDO)).fill(DESTAQUE).corner_radius(12).min_size(vec2(216.0, 56.0)))
+    ui.add_enabled(ativo, egui::Button::new(semi(texto, 17.0).color(Color32::WHITE)).fill(DESTAQUE).corner_radius(12).min_size(vec2(216.0, 56.0)))
 }
 
 fn botao_atualizar(ui: &mut egui::Ui, pendentes: usize, ativo: bool) -> egui::Response {
@@ -481,8 +485,8 @@ impl eframe::App for App {
         let t = self.inicio.elapsed().as_secs_f32();
         if let Some(c) = &self.cena {
             c.desenhar(ui.painter(), tela, t);
-            // A cena permanece discreta; superficies opacas garantem leitura em movimento.
-            ui.painter().rect_filled(tela, 0.0, FUNDO.linear_multiply(0.94));
+            // Veu roxo das versoes anteriores: a cena aparece, mas sem atrapalhar a leitura.
+            ui.painter().rect_filled(tela, 0.0, Color32::from_rgba_unmultiplied(0x0E, 0x06, 0x20, 0xA6));
         }
 
         let inner = Rect::from_min_max(tela.min + vec2(24.0, 16.0), tela.max - vec2(24.0, 16.0));
@@ -1027,7 +1031,7 @@ impl App {
                                 });
                                 // barra da nota, como no site, e as etapas embaixo (alcancadas acesas)
                                 ui.add_space(4.0);
-                                barra(ui, ui.available_width(), 12.0, it.nota.unwrap_or(0.0) as f32 / 100.0, DESTAQUE);
+                                barra(ui, ui.available_width(), 12.0, it.nota.unwrap_or(0.0) as f32 / 100.0, AZUL);
                                 ui.horizontal_wrapped(|ui| {
                                     for (i, (_, nome)) in ETAPAS.iter().enumerate() {
                                         let feita = it.etapas[i] > 0.0;
@@ -1070,7 +1074,7 @@ impl App {
                                                     ui.label(RichText::new(valor).size(12.0).color(SUAVE));
                                                 });
                                             });
-                                            barra(ui, larg, 5.0, *frac as f32, DESTAQUE);
+                                            barra(ui, larg, 5.0, *frac as f32, VIOLETA);
                                         });
                                         if !dica.is_empty() {
                                             resp.response.on_hover_text(dica);
@@ -1968,7 +1972,7 @@ fn grupo(ui: &mut egui::Ui, titulo: &str, var: &str, f: impl FnOnce(&mut egui::U
 /// Pilula compartilhada pela navegacao, filtros e configuracoes.
 fn chip<T: PartialEq + Clone>(ui: &mut egui::Ui, atual: &mut T, valor: T, texto: &str) {
     let sel = *atual == valor;
-    let b = egui::Button::new(RichText::new(texto).size(14.0).color(if sel { DESTAQUE } else { TEXTO }))
+    let b = egui::Button::new(RichText::new(texto).size(14.0).color(if sel { Color32::WHITE } else { TEXTO }))
         .fill(if sel { ACENTO_FUNDO } else { branco(0x10) })
         .stroke(Stroke::new(1.0, if sel { DESTAQUE } else { borda() }))
         .min_size(vec2(0.0, 32.0))
