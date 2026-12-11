@@ -32,6 +32,7 @@ fn borda() -> Color32 {
 #[derive(PartialEq, Clone, Copy)]
 enum Aba {
     Jogar,
+    Ports,
     Desempenho,
     Manutencao,
     Ajustes,
@@ -72,6 +73,15 @@ struct App {
     ldr_msg: Arc<Mutex<Option<(String, bool)>>>,
     /// jogo aberto? conferido a cada 2 s numa thread (tasklist e lento demais para cada quadro)
     jogo_aberto: Arc<std::sync::atomic::AtomicBool>,
+    /// aba Ports: catalogo do PortWatch, filtros e o campo Incluir
+    cat: Arc<Mutex<Option<Result<crate::catalogo::Catalogo, String>>>>,
+    cat_pedido: bool,
+    cat_gpu: String,
+    cat_rt: u8,
+    cat_aposentados: bool,
+    cat_busca: String,
+    cat_url: String,
+    cat_msg: (String, bool),
 }
 
 pub fn abrir(cfg: Config, raiz: Raiz, p: Compartilhado) {
@@ -128,6 +138,7 @@ pub fn abrir(cfg: Config, raiz: Raiz, p: Compartilhado) {
             Ok("ajustes") => Aba::Ajustes,
             Ok("ajuda") => Aba::Ajuda,
             Ok("coop") => Aba::Coop,
+            Ok("ports") => Aba::Ports,
             _ => Aba::Jogar,
         },
         token: String::new(),
@@ -153,6 +164,14 @@ pub fn abrir(cfg: Config, raiz: Raiz, p: Compartilhado) {
         ldr_rodando: Arc::default(),
         ldr_msg: Arc::default(),
         jogo_aberto,
+        cat: Arc::default(),
+        cat_pedido: false,
+        cat_gpu: String::new(),
+        cat_rt: 0,
+        cat_aposentados: false,
+        cat_busca: String::new(),
+        cat_url: String::new(),
+        cat_msg: (String::new(), false),
     };
     let opcoes = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -518,6 +537,7 @@ impl eframe::App for App {
         ui.scope_builder(egui::UiBuilder::new().max_rect(abas), |ui| self.barra_abas(ui));
         ui.scope_builder(egui::UiBuilder::new().max_rect(corpo), |ui| match self.aba {
             Aba::Jogar => self.aba_jogar(ui, &ctx, &status, ocupado.as_deref(), jogando.as_deref()),
+            Aba::Ports => self.aba_ports(ui),
             Aba::Desempenho => self.aba_desempenho(ui),
             Aba::Manutencao => self.aba_manutencao(ui, ocupado.as_deref(), jogando.as_deref()),
             Aba::Ajustes => self.aba_ajustes(ui, jogando.as_deref()),
@@ -646,6 +666,7 @@ impl App {
         ui.horizontal(|ui| {
             for (a, nome) in [
                 (Aba::Jogar, "Jogar"),
+                (Aba::Ports, "Ports"),
                 (Aba::Desempenho, "Desempenho"),
                 (Aba::Manutencao, "Manutenção"),
                 (Aba::Ajustes, "Configurações do jogo"),
@@ -826,6 +847,233 @@ impl App {
                 });
             });
         });
+    }
+
+    fn carregar_catalogo(&mut self) {
+        *self.cat.lock().unwrap() = None;
+        self.cat_pedido = true;
+        let (c, r) = (self.cat.clone(), self.raiz.clone());
+        std::thread::spawn(move || {
+            let res = crate::catalogo::carregar(&r);
+            *c.lock().unwrap() = Some(res);
+        });
+    }
+
+    fn recarregar_cfg(&mut self) {
+        if let Ok(c) = crate::config::carregar(&self.raiz) {
+            self.cfg = c;
+        }
+        let mut g = self.p.lock().unwrap();
+        for port in self.cfg.ativos() {
+            g.status.entry(port.id.clone()).or_insert_with(|| ports::descricao_instalada(&self.raiz, port));
+        }
+    }
+
+    fn incluir_port(&mut self, entrada: &str, nome: Option<&str>) {
+        self.cat_msg = match crate::catalogo::incluir(&self.raiz, &self.cfg, entrada, nome) {
+            Ok(id) => {
+                self.recarregar_cfg();
+                (format!("Port \"{id}\" incluído no launcher, desativado (nada foi baixado nem compilado). Ative quando quiser usar."), false)
+            }
+            Err(e) => (e, true),
+        };
+    }
+
+    /// Aba Ports: os ports do PortWatch com os numeros do site, filtros e "Incluir".
+    fn aba_ports(&mut self, ui: &mut egui::Ui) {
+        use crate::catalogo::{ETAPAS, Item, URL_SITE};
+        if !self.cat_pedido {
+            self.carregar_catalogo();
+        }
+        let estado = self.cat.lock().unwrap().clone();
+        let r = ui.max_rect();
+        let cima = Rect::from_min_size(r.min, vec2(r.width(), 168.0));
+        let baixo = Rect::from_min_max(pos2(r.min.x, cima.max.y + 12.0), r.max);
+        let mut acao: Option<(u8, String, String)> = None; // (1 incluir | 2 ativar | 3 desativar, repo/id, nome)
+
+        ui.scope_builder(egui::UiBuilder::new().max_rect(cima), |ui| {
+            cartao(ui, 16.0, |ui| {
+                ui.horizontal(|ui| {
+                    rotulo(ui, "PORTS DO PORTWATCH (mesmos números do site)");
+                    if let Some(Ok(c)) = &estado {
+                        let quando = c.atualizado.get(..16).unwrap_or(&c.atualizado).replace('T', " ");
+                        ui.label(RichText::new(format!("{} ports · dados de {quando} UTC{}", c.itens.len(), if c.do_cache { " (cópia local, sem rede)" } else { "" })).size(12.0).color(CINZA));
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Abrir o site").clicked() {
+                            abrir_url(URL_SITE);
+                        }
+                        if ui.add_enabled(estado.is_some(), egui::Button::new("Atualizar lista").small()).clicked() {
+                            self.carregar_catalogo();
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("GPU").size(12.0).color(SUAVE));
+                    chip(ui, &mut self.cat_gpu, String::new(), "Todas");
+                    chip(ui, &mut self.cat_gpu, "NVIDIA".into(), "NVIDIA");
+                    chip(ui, &mut self.cat_gpu, "AMD".into(), "AMD");
+                    chip(ui, &mut self.cat_gpu, "Intel".into(), "Intel");
+                    ui.add_space(14.0);
+                    ui.label(RichText::new("RT").size(12.0).color(SUAVE));
+                    chip(ui, &mut self.cat_rt, 0, "Todos");
+                    chip(ui, &mut self.cat_rt, 1, "Com RT");
+                    chip(ui, &mut self.cat_rt, 2, "Sem RT");
+                    ui.add_space(14.0);
+                    ui.checkbox(&mut self.cat_aposentados, "Mostrar aposentados");
+                    ui.add(egui::TextEdit::singleline(&mut self.cat_busca).hint_text("Buscar nome ou repositório").desired_width(200.0));
+                });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Incluir port pelo git").size(12.0).color(SUAVE));
+                    ui.add(egui::TextEdit::singleline(&mut self.cat_url).hint_text("https://github.com/dono/projeto").desired_width(360.0));
+                    if botao(ui, "Incluir", !self.cat_url.trim().is_empty()) {
+                        acao = Some((1, self.cat_url.trim().to_string(), String::new()));
+                    }
+                    if !self.cat_msg.0.is_empty() {
+                        ui.label(RichText::new(&self.cat_msg.0).size(12.0).color(if self.cat_msg.1 { ERRO } else { SUCESSO }));
+                    }
+                });
+            });
+        });
+
+        ui.scope_builder(egui::UiBuilder::new().max_rect(baixo), |ui| {
+            let itens: Vec<Item> = match &estado {
+                None => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(RichText::new("Buscando os ports no PortWatch...").color(SUAVE));
+                    });
+                    return;
+                }
+                Some(Err(e)) => {
+                    ui.label(RichText::new(e).color(ERRO));
+                    return;
+                }
+                Some(Ok(c)) => c.itens.clone(),
+            };
+            let busca = self.cat_busca.trim().to_lowercase();
+            let gpu = self.cat_gpu.clone();
+            let filtrados: Vec<&Item> = itens
+                .iter()
+                .filter(|i| self.cat_aposentados || i.status != "retired")
+                .filter(|i| gpu.is_empty() || i.tem_gpu(&gpu))
+                .filter(|i| match self.cat_rt {
+                    1 => i.rt,
+                    2 => !i.rt,
+                    _ => true,
+                })
+                .filter(|i| busca.is_empty() || i.nome.to_lowercase().contains(&busca) || i.repo.to_lowercase().contains(&busca))
+                .collect();
+            if filtrados.is_empty() {
+                ui.label(RichText::new("Nenhum port com esses filtros.").color(SUAVE));
+                return;
+            }
+            egui::ScrollArea::vertical().id_salt("catalogo").auto_shrink([false, false]).show(ui, |ui| {
+                for (n, it) in filtrados.iter().enumerate() {
+                    let no = crate::catalogo::no_launcher(&self.cfg, &it.repo);
+                    egui::Frame::new().fill(cartao_fill()).stroke(Stroke::new(1.0, borda())).corner_radius(12).inner_margin(egui::Margin::symmetric(16, 10)).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.label(semi(format!("{}", n + 1), 18.0).color(CINZA));
+                            ui.label(semi(&it.nome, 18.0).color(TEXTO));
+                            ui.label(RichText::new(&it.repo).size(12.0).color(CINZA));
+                            if let Some(s) = it.nota {
+                                ui.label(semi(format!("{s:.0}%"), 16.0).color(OURO));
+                            }
+                            ui.label(RichText::new(it.etapa_txt()).size(13.0).color(SUCESSO));
+                            ui.label(RichText::new(if it.rt { "RT ligado" } else { "RT desligado" }).size(13.0).color(if it.rt { DESTAQUE } else { SUAVE }));
+                            if let Some(so) = it.por_so.first().filter(|x| x.1 > 0) {
+                                ui.label(RichText::new(&so.0).size(13.0).color(SUAVE));
+                            }
+                            if let Some(g) = it.gpu_principal() {
+                                ui.label(RichText::new(g).size(13.0).color(SUAVE));
+                            }
+                            if !it.status_txt().is_empty() {
+                                ui.label(RichText::new(it.status_txt()).size(12.0).color(CINZA));
+                            }
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                match no {
+                                    Some(p) if p.ativo => {
+                                        if ui.small_button("Desativar").clicked() {
+                                            acao = Some((3, p.id.clone(), String::new()));
+                                        }
+                                        ui.label(RichText::new(format!("No launcher ({}), ativo", p.id)).size(12.0).color(SUCESSO));
+                                    }
+                                    Some(p) => {
+                                        if ui.small_button("Ativar").on_hover_text("Confira build e exe em config\\launcher.toml antes de compilar").clicked() {
+                                            acao = Some((2, p.id.clone(), String::new()));
+                                        }
+                                        ui.label(RichText::new(format!("No launcher ({}), desativado", p.id)).size(12.0).color(SUAVE));
+                                    }
+                                    None => {
+                                        if ui.small_button("Incluir").on_hover_text("Só acrescenta ao launcher.toml, desativado; não baixa nem compila").clicked() {
+                                            acao = Some((1, it.repo.clone(), it.nome.clone()));
+                                        }
+                                    }
+                                }
+                                if ui.small_button("GitHub").clicked() {
+                                    abrir_url(&it.url());
+                                }
+                            });
+                        });
+                        ui.horizontal_wrapped(|ui| {
+                            for (i, (_, nome)) in ETAPAS.iter().enumerate() {
+                                let v = it.etapas[i] as f32;
+                                let cor = if v >= 0.999 { SUCESSO } else if v > 0.0 { LARANJA } else { branco(0x30) };
+                                ui.add(egui::ProgressBar::new(v).desired_width(118.0).desired_height(18.0).fill(cor).text(RichText::new(format!("{nome} {:.0}%", v * 100.0)).size(11.0).color(Color32::BLACK)));
+                            }
+                        });
+                        ui.horizontal_wrapped(|ui| {
+                            let fps = if gpu.is_empty() { it.fps } else { it.fps_gpu(&gpu).or(it.fps) };
+                            let faixa = it.fps_faixa.map(|(a, b)| format!(" ({a:.1}–{b:.1})")).unwrap_or_default();
+                            ui.label(RichText::new("Taxa de quadros").size(12.0).color(SUAVE));
+                            ui.label(semi(fps.map(|f| format!("{f:.1} fps{faixa}")).unwrap_or("sem medição".into()), 15.0).color(LARANJA));
+                            let por: Vec<String> = it.por_gpu.iter().filter(|x| x.1 > 0).filter_map(|(g, _, f)| f.map(|f| format!("{g} {f:.1}"))).collect();
+                            if !por.is_empty() {
+                                ui.label(RichText::new(format!("[{}]", por.join(" · "))).size(12.0).color(CINZA));
+                            }
+                            ui.add_space(10.0);
+                            ui.label(RichText::new("Fidelidade gráfica").size(12.0).color(SUAVE));
+                            ui.label(semi(it.fidelidade.map(|f| format!("{:.0}%", f * 100.0)).unwrap_or("–".into()), 15.0).color(TEXTO2));
+                            ui.add_space(10.0);
+                            ui.label(RichText::new("Memória").size(12.0).color(SUAVE));
+                            let mem = match (it.vram, it.ram) {
+                                (Some(v), Some(r)) => format!("{v:.1} GB de vídeo | {r:.0} GB de RAM"),
+                                (Some(v), None) => format!("{v:.1} GB de vídeo"),
+                                _ => "–".into(),
+                            };
+                            ui.label(RichText::new(mem).size(13.0).color(TEXTO2));
+                            ui.add_space(10.0);
+                            let quedas = it.quedas_h.map(|q| format!(" · {q:.2} quedas/h")).unwrap_or_default();
+                            ui.label(RichText::new(format!("{} testadores · {} relatos{quedas}", it.testadores, it.relatos)).size(12.0).color(CINZA));
+                        });
+                    });
+                    ui.add_space(8.0);
+                }
+            });
+        });
+
+        match acao {
+            Some((1, repo, nome)) => {
+                self.incluir_port(&repo, if nome.is_empty() { None } else { Some(&nome) });
+                if !self.cat_msg.1 {
+                    self.cat_url.clear();
+                }
+            }
+            Some((k, id, _)) => {
+                let ativo = k == 2;
+                self.cat_msg = match crate::catalogo::gravar_ativo(&self.raiz, &id, ativo) {
+                    Ok(()) => {
+                        self.recarregar_cfg();
+                        (format!("Port \"{id}\" {}.", if ativo { "ativado: aparece em Jogar e nas atualizações" } else { "desativado" }), false)
+                    }
+                    Err(e) => (e, true),
+                };
+            }
+            None => {}
+        }
     }
 
     fn aba_desempenho(&mut self, ui: &mut egui::Ui) {
@@ -1689,6 +1937,13 @@ fn arg_depois(args: &[String], chave: &str) -> Option<String> {
 fn lancador(port: &Port) -> String {
     let exe = std::path::Path::new(&port.exe).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
     format!("{exe} {}", port.args.join(" "))
+}
+
+/// Abre um endereco https no navegador padrao (so https, para nao executar nada).
+fn abrir_url(url: &str) {
+    if url.starts_with("https://") {
+        let _ = std::process::Command::new("explorer.exe").arg(url).spawn();
+    }
 }
 
 fn abrir_pasta(p: &std::path::Path) {

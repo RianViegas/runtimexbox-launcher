@@ -1,0 +1,397 @@
+//! Catalogo de ports do PortWatch (portwatch-vi.xyz): os mesmos numeros do site
+//! (nota, etapas, fps, fidelidade, memoria, RT e GPU) e "Incluir" um port no launcher.toml.
+//! So le dados publicos do site e grava config; nao baixa nem compila nada.
+
+use crate::config::{Config, Raiz};
+use serde_json::Value;
+use std::fs;
+use std::path::PathBuf;
+
+pub const URL_DADOS: &str = "https://portwatch-vi.xyz/data/community.json";
+pub const URL_SITE: &str = "https://portwatch-vi.xyz/";
+
+/// Etapas do site, na ordem: (chave em gta, nome na tela).
+pub const ETAPAS: [(&str, &str); 5] = [
+    ("loads", "Exe rodando"),
+    ("boots", "Primeiro frame"),
+    ("menu", "Menu principal"),
+    ("world", "No mundo"),
+    ("playable", "Jogável"),
+];
+
+#[derive(Clone, Debug, Default)]
+pub struct Item {
+    /// chave do port no site
+    #[allow(dead_code)]
+    pub id: String,
+    pub nome: String,
+    /// dono/repositorio no GitHub
+    pub repo: String,
+    /// testing | held | retired
+    pub status: String,
+    pub rt: bool,
+    /// nota do site (0 a 100)
+    pub nota: Option<f64>,
+    /// etapa alcancada (playable, world, menu...)
+    pub alcancou: String,
+    /// fracao 0..1 de cada etapa, na ordem de ETAPAS
+    pub etapas: [f64; 5],
+    pub fps: Option<f64>,
+    pub fps_faixa: Option<(f64, f64)>,
+    /// fidelidade grafica 0..1
+    pub fidelidade: Option<f64>,
+    pub vram: Option<f64>,
+    pub ram: Option<f64>,
+    pub quedas_h: Option<f64>,
+    pub testadores: u64,
+    pub relatos: u64,
+    /// (fabricante, relatos, fps medio)
+    pub por_gpu: Vec<(String, u64, Option<f64>)>,
+    pub por_so: Vec<(String, u64, Option<f64>)>,
+}
+
+impl Item {
+    pub fn url(&self) -> String {
+        format!("https://github.com/{}", self.repo)
+    }
+    /// Testado nessa GPU (com relatos)?
+    pub fn tem_gpu(&self, gpu: &str) -> bool {
+        self.por_gpu.iter().any(|(g, n, _)| g.eq_ignore_ascii_case(gpu) && *n > 0)
+    }
+    pub fn fps_gpu(&self, gpu: &str) -> Option<f64> {
+        self.por_gpu.iter().find(|(g, _, _)| g.eq_ignore_ascii_case(gpu)).and_then(|x| x.2)
+    }
+    /// GPU com mais relatos (a que o site mostra no cartao).
+    pub fn gpu_principal(&self) -> Option<&str> {
+        self.por_gpu.iter().max_by_key(|x| x.1).map(|x| x.0.as_str())
+    }
+    pub fn etapa_txt(&self) -> &'static str {
+        match self.alcancou.as_str() {
+            "playable" => "Jogável",
+            "world" => "No mundo",
+            "menu" => "Menu principal",
+            "boots" => "Primeiro frame",
+            "loads" => "Exe rodando",
+            _ => "Em preparo",
+        }
+    }
+    pub fn status_txt(&self) -> &'static str {
+        match self.status.as_str() {
+            "testing" => "em teste",
+            "held" => "em espera",
+            "retired" => "aposentado",
+            _ => "",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Catalogo {
+    pub itens: Vec<Item>,
+    pub atualizado: String,
+    /// true quando veio da copia local (sem rede)
+    pub do_cache: bool,
+}
+
+fn cache(raiz: &Raiz) -> PathBuf {
+    raiz.dados().join("portwatch.json")
+}
+
+fn f(v: &Value) -> Option<f64> {
+    v.as_f64()
+}
+
+fn lista_gpu(v: Option<&Value>) -> Vec<(String, u64, Option<f64>)> {
+    let mut l: Vec<_> = v
+        .and_then(Value::as_object)
+        .map(|m| m.iter().map(|(k, x)| (k.clone(), x["reports"].as_u64().unwrap_or(0), f(&x["fps"]))).collect())
+        .unwrap_or_default();
+    l.sort_by(|a, b| b.1.cmp(&a.1));
+    l
+}
+
+/// Le o JSON do site (formato de data/community.json).
+pub fn interpretar(txt: &str) -> Result<Catalogo, String> {
+    let v: Value = serde_json::from_str(txt).map_err(|e| format!("dados do PortWatch invalidos: {e}"))?;
+    let builds = v.get("builds").and_then(Value::as_object).ok_or("dados do PortWatch sem 'builds'")?;
+    let mut itens = Vec::new();
+    for (id, b) in builds {
+        let repo = b["repo"].as_str().unwrap_or_default().trim().to_string();
+        if repo.is_empty() {
+            continue;
+        }
+        let gta = &b["gta"];
+        let mut etapas = [0.0; 5];
+        for (i, (k, _)) in ETAPAS.iter().enumerate() {
+            etapas[i] = f(&gta[*k]).unwrap_or(0.0).clamp(0.0, 1.0);
+        }
+        let faixa = b["fpsRange"].as_array().and_then(|a| Some((f(a.first()?)?, f(a.get(1)?)?)));
+        itens.push(Item {
+            id: id.clone(),
+            nome: b["name"].as_str().unwrap_or(id).to_string(),
+            repo,
+            status: b["status"].as_str().unwrap_or_default().to_string(),
+            rt: b["rt"].as_str() == Some("on"),
+            nota: f(&b["lab"]["score"]).or_else(|| f(&b["siteScore"])),
+            alcancou: b["lab"]["reached"].as_str().unwrap_or_default().to_string(),
+            etapas,
+            fps: f(&gta["fps"]),
+            fps_faixa: faixa,
+            fidelidade: f(&gta["render"]),
+            vram: f(&gta["vramGb"]),
+            ram: f(&gta["ramGb"]),
+            quedas_h: f(&b["crashesPerHour"]),
+            testadores: b["testers"].as_u64().unwrap_or(0),
+            relatos: b["reports"].as_u64().unwrap_or(0),
+            por_gpu: lista_gpu(b.get("byVendor")),
+            por_so: lista_gpu(b.get("byOs")),
+        });
+    }
+    // mesma ordem do site: nota, depois fps
+    itens.sort_by(|a, b| {
+        let k = |x: &Item| (x.nota.unwrap_or(-1.0), x.fps.unwrap_or(-1.0));
+        k(b).partial_cmp(&k(a)).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    Ok(Catalogo { itens, atualizado: v["updated"].as_str().unwrap_or_default().to_string(), do_cache: false })
+}
+
+/// Baixa os dados do site e guarda uma copia em dados\portwatch.json; sem rede, usa a copia.
+pub fn carregar(raiz: &Raiz) -> Result<Catalogo, String> {
+    let agente = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(20))).build().new_agent();
+    let rede = agente
+        .get(URL_DADOS)
+        .header("User-Agent", "RuntimeXbox-Launcher")
+        .call()
+        .map_err(|e| e.to_string())
+        .and_then(|mut r| r.body_mut().with_config().limit(64 * 1024 * 1024).read_to_string().map_err(|e| e.to_string()));
+    match rede.and_then(|t| interpretar(&t).map(|c| (c, t))) {
+        Ok((c, txt)) => {
+            let _ = fs::create_dir_all(raiz.dados());
+            let _ = fs::write(cache(raiz), txt);
+            Ok(c)
+        }
+        Err(e) => {
+            crate::util::log(format!("PortWatch: {e}; usando a copia local"));
+            let txt = fs::read_to_string(cache(raiz)).map_err(|_| format!("PortWatch fora do ar ({e}) e sem copia local"))?;
+            let mut c = interpretar(&txt)?;
+            c.do_cache = true;
+            Ok(c)
+        }
+    }
+}
+
+/// "dono/repo" a partir do que o usuario colar: URL do GitHub (com ou sem .git, /tree/...),
+/// git@github.com:dono/repo.git ou dono/repo. Outros hosts: devolve a URL inteira.
+pub fn normalizar_repo(s: &str) -> Result<String, String> {
+    let s = crate::config::limpar_caminho(s);
+    let s = s.trim_end_matches('/');
+    if s.is_empty() {
+        return Err("Cole o endereço git do projeto.".into());
+    }
+    let resto = s
+        .strip_prefix("git@github.com:")
+        .or_else(|| s.strip_prefix("https://github.com/"))
+        .or_else(|| s.strip_prefix("http://github.com/"))
+        .or_else(|| s.strip_prefix("github.com/"));
+    let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+    match resto {
+        Some(r) => {
+            let mut p = r.split('/');
+            let (dono, repo) = (p.next().unwrap_or(""), p.next().unwrap_or("").trim_end_matches(".git"));
+            if dono.is_empty() || repo.is_empty() || !dono.chars().all(ok) || !repo.chars().all(ok) {
+                return Err(format!("Endereço do GitHub inválido: {s}"));
+            }
+            Ok(format!("{dono}/{repo}"))
+        }
+        None if s.starts_with("https://") => {
+            if s.contains(char::is_whitespace) || s.contains('"') || s.contains('\'') {
+                return Err(format!("Endereço inválido: {s}"));
+            }
+            Ok(s.trim_end_matches(".git").to_string())
+        }
+        None => {
+            let mut p = s.split('/');
+            match (p.next(), p.next(), p.next()) {
+                (Some(d), Some(r), None) if !d.is_empty() && !r.is_empty() && d.chars().all(ok) && r.chars().all(ok) => Ok(format!("{d}/{}", r.trim_end_matches(".git"))),
+                _ => Err(format!("Use https://github.com/dono/projeto (ou dono/projeto): {s}")),
+            }
+        }
+    }
+}
+
+/// Mesmo repositorio (sem diferenciar maiusculas, com ou sem https://github.com/ e .git)?
+pub fn mesmo_repo(a: &str, b: &str) -> bool {
+    match (normalizar_repo(a), normalizar_repo(b)) {
+        (Ok(x), Ok(y)) => x.eq_ignore_ascii_case(&y),
+        _ => false,
+    }
+}
+
+/// O port do launcher que usa esse repositorio (atual ou antigo), se houver.
+pub fn no_launcher<'a>(cfg: &'a Config, repo: &str) -> Option<&'a crate::config::Port> {
+    cfg.ports.iter().find(|p| mesmo_repo(&p.repo, repo) || p.repos_antigos.iter().any(|r| mesmo_repo(r, repo)))
+}
+
+fn id_de(repo: &str) -> String {
+    let nome = repo.rsplit('/').next().unwrap_or(repo);
+    let mut id: String = nome.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    id = id.trim_matches('-').to_string();
+    if id.is_empty() { "port".into() } else { id }
+}
+
+/// Acrescenta um [[port]] ao launcher.toml com o modelo do port principal (larp), DESATIVADO:
+/// so entra no launcher; nada e baixado nem compilado. Devolve o id criado.
+pub fn incluir(raiz: &Raiz, cfg: &Config, entrada: &str, nome: Option<&str>) -> Result<String, String> {
+    use toml_edit::{Array, ArrayOfTables, DocumentMut, Item as TItem, Table, value};
+    let repo = normalizar_repo(entrada)?;
+    if let Some(p) = no_launcher(cfg, &repo) {
+        return Err(format!("{repo} já está no launcher (port {}).", p.id));
+    }
+    let url = if repo.starts_with("https://") { format!("{repo}.git") } else { format!("https://github.com/{repo}.git") };
+    let mut id = id_de(&repo);
+    if cfg.port(&id).is_some() {
+        let dono = repo.trim_start_matches("https://").split('/').next().unwrap_or("x");
+        id = format!("{id}-{}", id_de(dono));
+    }
+    let mut n = 2;
+    let base = id.clone();
+    while cfg.port(&id).is_some() {
+        id = format!("{base}-{n}");
+        n += 1;
+    }
+    let modelo = cfg.principal().or_else(|| cfg.ports.first());
+    let arq = raiz.config();
+    let txt = fs::read_to_string(&arq).map_err(|e| format!("{}: {e}", arq.display()))?;
+    let mut doc: DocumentMut = txt.parse().map_err(|e| format!("{}: {e}", arq.display()))?;
+    let mut t = Table::new();
+    t["id"] = value(id.as_str());
+    t["nome"] = value(nome.filter(|s| !s.trim().is_empty()).unwrap_or(&id));
+    t["ativo"] = value(false);
+    t["repo"] = value(url.as_str());
+    t["ramo"] = value("main");
+    t["fonte"] = value(format!("fontes\\{id}"));
+    t["instalacao"] = value(format!("{id}\\bin"));
+    t["dados"] = value(format!("dados\\{id}"));
+    let arr = |v: &[String]| {
+        let mut a = Array::new();
+        for s in v {
+            a.push(s.as_str());
+        }
+        a
+    };
+    match modelo {
+        Some(m) => {
+            t["build"] = value(arr(&m.build));
+            t["exe"] = value(m.exe.as_str());
+            t["args"] = value(arr(&m.args));
+            if !m.processos.is_empty() {
+                t["processos"] = value(arr(&m.processos));
+            }
+            if !m.runtimes.is_empty() {
+                t["runtimes"] = value(arr(&m.runtimes));
+            }
+            if !m.env.is_empty() {
+                let mut e = Table::new();
+                for (k, v) in &m.env {
+                    e[k.as_str()] = value(v.as_str());
+                }
+                t.insert("env", TItem::Table(e));
+            }
+        }
+        None => {
+            t["build"] = value(arr(&["build".into(), "--release".into(), "--locked".into()]));
+            t["exe"] = value(format!("target\\release\\{id}.exe"));
+            t["args"] = value(Array::new());
+        }
+    }
+    t.decor_mut().set_prefix(format!(
+        "\n# Incluido pela aba Ports ({}). Desativado: confira build e exe no codigo do projeto antes de ativar.\n",
+        crate::util::agora()
+    ));
+    match doc.get_mut("port").and_then(TItem::as_array_of_tables_mut) {
+        Some(a) => a.push(t),
+        None => {
+            let mut a = ArrayOfTables::new();
+            a.push(t);
+            doc.insert("port", TItem::ArrayOfTables(a));
+        }
+    }
+    let novo = doc.to_string();
+    toml::from_str::<Config>(&novo).map_err(|e| format!("port nao incluido (config ficaria invalida): {e}"))?;
+    fs::write(&arq, novo).map_err(|e| format!("Não consegui gravar {}: {e}", arq.display()))?;
+    crate::util::log(format!("port {id} incluido ({url}), desativado"));
+    Ok(id)
+}
+
+/// Liga ou desliga um port (campo ativo) no launcher.toml.
+pub fn gravar_ativo(raiz: &Raiz, id: &str, ativo: bool) -> Result<(), String> {
+    use toml_edit::{DocumentMut, Item as TItem, value};
+    let arq = raiz.config();
+    let txt = fs::read_to_string(&arq).map_err(|e| format!("{}: {e}", arq.display()))?;
+    let mut doc: DocumentMut = txt.parse().map_err(|e| format!("{}: {e}", arq.display()))?;
+    let ports = doc.get_mut("port").and_then(TItem::as_array_of_tables_mut).ok_or("launcher.toml sem [[port]]")?;
+    let t = ports.iter_mut().find(|t| t.get("id").and_then(|v| v.as_str()) == Some(id)).ok_or(format!("port {id} nao esta no launcher.toml"))?;
+    t["ativo"] = value(ativo);
+    fs::write(&arq, doc.to_string()).map_err(|e| format!("{}: {e}", arq.display()))
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn normaliza_enderecos() {
+        assert_eq!(normalizar_repo("https://github.com/skuza-oss/vodka").unwrap(), "skuza-oss/vodka");
+        assert_eq!(normalizar_repo("https://github.com/skuza-oss/vodka.git/").unwrap(), "skuza-oss/vodka");
+        assert_eq!(normalizar_repo("git@github.com:larpcity/larp.git").unwrap(), "larpcity/larp");
+        assert_eq!(normalizar_repo("https://github.com/a/b/tree/main").unwrap(), "a/b");
+        assert_eq!(normalizar_repo(" JustNowaa/JustCity ").unwrap(), "JustNowaa/JustCity");
+        assert_eq!(normalizar_repo("https://git.larpcity.xyz/larpcity/larp.git").unwrap(), "https://git.larpcity.xyz/larpcity/larp");
+        assert!(normalizar_repo("nada").is_err());
+        assert!(normalizar_repo("").is_err());
+        assert!(mesmo_repo("https://github.com/larpcity/larp.git", "LarpCity/Larp"));
+    }
+
+    #[test]
+    fn le_dados_do_site() {
+        let txt = r#"{"updated":"2026-12-11","builds":{
+            "vodka":{"name":"vodka","repo":"skuza-oss/vodka","status":"testing","rt":"off",
+              "gta":{"loads":1,"boots":1,"menu":1,"world":1,"playable":1,"render":0.75,"fps":30.4,"vramGb":9.2,"ramGb":11},
+              "lab":{"score":92,"reached":"playable"},"testers":194,"reports":92,"crashesPerHour":0.32,"fpsRange":[29,31],
+              "byVendor":{"NVIDIA":{"reports":86,"fps":30.8},"AMD":{"reports":0,"fps":null}}},
+            "rtx":{"name":"RTX","repo":"a/rtx","status":"held","rt":"on","gta":{"loads":1,"boots":0.5},"lab":{"score":10,"reached":"loads"},
+              "byVendor":{"AMD":{"reports":3,"fps":4.1}}},
+            "semrepo":{"name":"x"}}}"#;
+        let c = interpretar(txt).unwrap();
+        assert_eq!(c.itens.len(), 2);
+        let v = &c.itens[0];
+        assert_eq!(v.repo, "skuza-oss/vodka");
+        assert_eq!(v.fps, Some(30.4));
+        assert_eq!(v.etapas, [1.0; 5]);
+        assert!(v.tem_gpu("nvidia") && !v.tem_gpu("AMD") && !v.rt);
+        assert_eq!(v.gpu_principal(), Some("NVIDIA"));
+        let r = &c.itens[1];
+        assert!(r.rt && r.tem_gpu("AMD"));
+        assert_eq!(r.etapas[1], 0.5);
+        assert_eq!(r.fps_gpu("AMD"), Some(4.1));
+    }
+
+    #[test]
+    fn inclui_port_desativado() {
+        let d = std::env::temp_dir().join(format!("rxl-cat-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("config")).unwrap();
+        fs::write(d.join(r"config\launcher.toml"), crate::config::MODELO).unwrap();
+        let raiz = Raiz(d.clone());
+        let cfg = crate::config::carregar(&raiz).unwrap();
+        let id = incluir(&raiz, &cfg, "https://github.com/skuza-oss/vodka", Some("vodka")).unwrap();
+        let cfg2 = crate::config::carregar(&raiz).unwrap();
+        let p = cfg2.port(&id).unwrap();
+        assert!(!p.ativo);
+        assert_eq!(p.repo, "https://github.com/skuza-oss/vodka.git");
+        assert!(incluir(&raiz, &cfg2, "skuza-oss/vodka", None).is_err());
+        gravar_ativo(&raiz, &id, true).unwrap();
+        assert!(crate::config::carregar(&raiz).unwrap().port(&id).unwrap().ativo);
+        let _ = fs::remove_dir_all(&d);
+    }
+}

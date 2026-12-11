@@ -2,6 +2,7 @@
 #![windows_subsystem = "windows"]
 
 mod autoatualiza;
+mod catalogo;
 mod cena;
 mod cofre;
 mod config;

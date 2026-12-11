@@ -73,6 +73,12 @@ Z-ROX são GPL-3.0: compilados no seu PC a partir do código original e não red
   dados\                     log, estado, backups, runtimes oficiais, fps
 ```
 
+## Aba Ports (catálogo do PortWatch)
+
+Lista os ports do [PortWatch](https://portwatch-vi.xyz/) com os mesmos números do site (`data/community.json`): nota, etapas (exe rodando, primeiro frame, menu, no mundo, jogável) em %, fps médio e por GPU, fidelidade gráfica, memória, testadores e quedas por hora. Filtros por GPU (NVIDIA, AMD, Intel), RT e busca. Sem rede, usa a cópia em `dados\portwatch.json`.
+
+**Incluir** (no cartão ou colando o endereço git) só acrescenta um `[[port]]` ao `launcher.toml`, **desativado**, com o modelo do port principal: nada é baixado nem compilado. Antes de **Ativar**, confira `build` e `exe` no código do projeto.
+
 ## Ports confiáveis
 
 A lista fica em [`config/launcher.exemplo.toml`](config/launcher.exemplo.toml). Só entram ports com repositório original:
