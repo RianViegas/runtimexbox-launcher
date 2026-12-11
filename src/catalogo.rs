@@ -361,9 +361,60 @@ pub fn gravar_ativo(raiz: &Raiz, id: &str, ativo: bool) -> Result<(), String> {
     fs::write(&arq, doc.to_string()).map_err(|e| format!("{}: {e}", arq.display()))
 }
 
+/// Grava o exe descoberto na compilacao e troca o nome antigo na lista de processos.
+pub fn gravar_exe(raiz: &Raiz, id: &str, exe: &str, processos: &[String]) -> Result<(), String> {
+    use toml_edit::{Array, DocumentMut, Item as TItem, value};
+    let arq = raiz.config();
+    let txt = fs::read_to_string(&arq).map_err(|e| format!("{}: {e}", arq.display()))?;
+    let mut doc: DocumentMut = txt.parse().map_err(|e| format!("{}: {e}", arq.display()))?;
+    let ports = doc.get_mut("port").and_then(TItem::as_array_of_tables_mut).ok_or("launcher.toml sem [[port]]")?;
+    let t = ports.iter_mut().find(|t| t.get("id").and_then(|v| v.as_str()) == Some(id)).ok_or(format!("port {id} nao esta no launcher.toml"))?;
+    t["exe"] = value(exe);
+    t["processos"] = value(processos.iter().map(String::as_str).collect::<Array>());
+    fs::write(&arq, doc.to_string()).map_err(|e| format!("{}: {e}", arq.display()))
+}
+
+/// Exe gerado agora pelo cargo quando o nome configurado nao existe (ex.: vodka gera vodka.exe,
+/// nao larp.exe). So aceita se houver exatamente um .exe novo na pasta, para nao chutar.
+pub fn descobrir_exe(pasta: &std::path::Path, desde: std::time::SystemTime) -> Option<String> {
+    let novos: Vec<String> = fs::read_dir(pasta)
+        .ok()?
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")))
+        .filter(|e| e.metadata().and_then(|m| m.modified()).is_ok_and(|m| m >= desde))
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .collect();
+    (novos.len() == 1).then(|| novos[0].clone())
+}
+
+/// Troca o nome antigo do exe pelo novo na lista de processos (o jogo continua na lista).
+pub fn trocar_processo(processos: &[String], antigo: &str, novo: &str) -> Vec<String> {
+    let mut v: Vec<String> = processos.iter().map(|p| if p.eq_ignore_ascii_case(antigo) { novo.to_string() } else { p.clone() }).collect();
+    if !v.iter().any(|p| p.eq_ignore_ascii_case(novo)) {
+        v.insert(0, novo.to_string());
+    }
+    v
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn descobre_exe_com_outro_nome() {
+        let d = std::env::temp_dir().join(format!("rxl-exe-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let antes = std::time::SystemTime::now() - std::time::Duration::from_secs(2);
+        fs::write(d.join("vodka.exe"), b"x").unwrap();
+        fs::write(d.join("vodka.pdb"), b"x").unwrap();
+        assert_eq!(descobrir_exe(&d, antes).as_deref(), Some("vodka.exe"));
+        fs::write(d.join("outro.exe"), b"x").unwrap();
+        assert_eq!(descobrir_exe(&d, antes), None, "dois exes novos: nao chuta");
+        let _ = fs::remove_dir_all(&d);
+        let p = vec!["larp.exe".to_string(), "game_scarlett_master.exe".to_string()];
+        assert_eq!(trocar_processo(&p, "larp.exe", "vodka.exe"), vec!["vodka.exe", "game_scarlett_master.exe"]);
+    }
 
     #[test]
     fn normaliza_enderecos() {

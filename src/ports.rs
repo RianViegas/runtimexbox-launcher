@@ -119,7 +119,7 @@ pub fn atualizar(cfg: &Config, port: &Port, raiz: &Raiz, f: &Ferramentas, forcar
     // 3) toolchain fixo do port e compilacao
     let t0 = SystemTime::now();
     let log_build = raiz.dados().join(format!("build-{id}.log"));
-    let compilado = (|| -> Result<(), String> {
+    let compilado = (|| -> Result<Option<String>, String> {
         let canal = deps::canal_do_port(&fonte).unwrap_or_else(|| "stable".into());
         let tc = deps::garantir_toolchain(f, &canal, false)?;
         log(format!("{id}: compilando com {tc} (log em {})", log_build.display()));
@@ -134,15 +134,38 @@ pub fn atualizar(cfg: &Config, port: &Port, raiz: &Raiz, f: &Ferramentas, forcar
             return Err(d.resumo(&log_build));
         }
         let exe = fonte.join(&port.exe);
-        let novo_exe = fs::metadata(&exe).and_then(|m| m.modified()).map(|m| m >= t0).unwrap_or(false);
         if !exe.is_file() {
-            return Err(format!("{} nao foi gerado", port.exe));
+            // O port pode gerar o exe com outro nome (vodka.exe em vez de larp.exe).
+            let pasta = exe.parent().unwrap_or(&fonte);
+            return match crate::catalogo::descobrir_exe(pasta, t0) {
+                Some(nome) => {
+                    let rel = Path::new(&port.exe).with_file_name(&nome).to_string_lossy().to_string();
+                    log(format!("{id}: {} nao existe; o build gerou {rel}, que passa a ser o exe do port", port.exe));
+                    Ok(Some(rel))
+                }
+                None => Err(format!("{} nao foi gerado", port.exe)),
+            };
         }
+        let novo_exe = fs::metadata(&exe).and_then(|m| m.modified()).map(|m| m >= t0).unwrap_or(false);
         if !novo_exe {
             log(format!("{id}: cargo nao precisou refazer {} (ja estava compilado)", port.exe));
         }
-        Ok(())
+        Ok(None)
     })();
+    let port_corrigido;
+    let port: &Port = match &compilado {
+        Ok(Some(rel)) => {
+            let antigo = Path::new(&port.exe).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let novo_nome = Path::new(rel).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let processos = crate::catalogo::trocar_processo(&port.processos, &antigo, &novo_nome);
+            if let Err(e) = crate::catalogo::gravar_exe(raiz, id, rel, &processos) {
+                log(format!("{id}: nao consegui gravar o exe novo no launcher.toml: {e}"));
+            }
+            port_corrigido = Port { exe: rel.clone(), processos, ..port.clone() };
+            &port_corrigido
+        }
+        _ => port,
+    };
     if let Err(e) = compilado {
         log(format!("{id}: COMPILACAO FALHOU: {e}"));
         log(format!("{id}: voltando a fonte para {} e mantendo a versao instalada", curto(&anterior)));
