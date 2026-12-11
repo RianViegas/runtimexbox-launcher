@@ -332,6 +332,15 @@ pub fn incluir(raiz: &Raiz, cfg: &Config, entrada: &str, nome: Option<&str>) -> 
                 }
                 t.insert("env", TItem::Table(e));
             }
+            // Mesmos saves do principal: sem isso o port novo abre sem o progresso do jogador.
+            if let Some(s) = &m.saves {
+                let mut e = Table::new();
+                e["sub"] = value(s.sub.as_str());
+                e["pasta"] = value(s.pasta.as_str());
+                e["importar_de"] = value(arr(&s.importar_de));
+                e["devolver_para"] = value(arr(&s.devolver_para));
+                t.insert("saves", TItem::Table(e));
+            }
         }
         None => {
             t["build"] = value(arr(&["build".into(), "--release".into(), "--locked".into()]));
@@ -480,6 +489,9 @@ mod testes {
         assert_eq!(p.repo, "https://github.com/skuza-oss/vodka.git");
         let principal = cfg.ports.iter().find(|x| x.principal).or(cfg.ports.first()).unwrap();
         assert_eq!(p.copiar, principal.copiar, "leva as pastas do build (shader-replace)");
+        let (ps, ms) = (p.saves.as_ref(), principal.saves.as_ref());
+        assert!(ms.is_some());
+        assert_eq!(ps.map(|s| (&s.sub, &s.pasta, &s.importar_de)), ms.map(|s| (&s.sub, &s.pasta, &s.importar_de)), "leva os saves");
         assert!(incluir(&raiz, &cfg2, "skuza-oss/vodka", None).is_err());
         gravar_ativo(&raiz, &id, true).unwrap();
         assert!(crate::config::carregar(&raiz).unwrap().port(&id).unwrap().ativo);
