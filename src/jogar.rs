@@ -1,4 +1,4 @@
-﻿//! Jogar: saves, variaveis do port, tela cheia (borderless exata), cursor escondido sem mexer o mouse,
+//! Jogar: saves, variaveis do port, tela cheia (borderless exata), cursor escondido sem mexer o mouse,
 //! tela acordada e medicao de fps enquanto o jogo roda.
 use crate::config::{Config, Port, Raiz};
 use crate::util::{self, log};
@@ -46,14 +46,12 @@ pub fn jogar(cfg: &Config, port: &Port, raiz: &Raiz, presentmon: Option<&Path>) 
     for (k, v) in &port.env {
         c.env(k, port.expandir(v, raiz, Some(&jogo)));
     }
-    // Configuracoes do jogo ([port.ajustes]) por cima de [port.env]; sem elas valem as do env
+    // Configuracoes do jogo ([port.ajustes]) por cima de [port.env]; sem elas migramos o env.
     // (tela cheia sem fresta = borderless do tamanho exato do monitor).
     let aj = port.ajustes_efetivos();
     if port.usa_larp() {
-        if let Some(a) = &port.ajustes {
-            for (k, v) in a.variaveis() {
-                c.env(k, v);
-            }
+        for (k, v) in aj.variaveis() {
+            c.env(k, v);
         }
     }
     // LDR Menu (co-op): poe ou tira do port; sem ele compilado, o jogo abre sem o mod.

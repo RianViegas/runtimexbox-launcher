@@ -231,7 +231,7 @@ fn main() {
         return;
     }
     log(format!("Runtime Xbox {} ({}) raiz {}", env!("CARGO_PKG_VERSION"), autoatualiza::COMMIT, raiz.0.display()));
-    let cfg = match config::carregar(&raiz) {
+    let mut cfg = match config::carregar(&raiz) {
         Ok(c) => c,
         Err(e) => {
             log(format!("config invalida: {e}"));
@@ -241,6 +241,11 @@ fn main() {
             std::process::exit(2);
         }
     };
+    if modo.is_empty() || modo == "--jogar" {
+        if let Err(e) = config::inicializar_perfis(&raiz, &mut cfg) {
+            log(format!("Nao consegui salvar o perfil inicial de hardware: {e}"));
+        }
+    }
     let p: Compartilhado = Arc::default();
     match modo {
         "" => ui::abrir(cfg, raiz, p),

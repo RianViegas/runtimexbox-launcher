@@ -73,6 +73,21 @@ Z-ROX são GPL-3.0: compilados no seu PC a partir do código original e não red
   dados\                     log, estado, backups, runtimes oficiais, fps
 ```
 
+## Perfis de hardware e pré-carga de shaders
+
+Em **Configurações do jogo**, o perfil de hardware aplica os ajustes de uma vez:
+
+| Perfil | Hardware | Ajustes |
+|---|---|---|
+| PC Rian | RTX 5060 Ti 16 GB, Xeon E5-2680 v4, 32 GB | Series X, 1440p, DLSS equilibrado, 100 fps, 8 threads de pré-carga, 1024 MB de blobs |
+| PC Henrik | RTX 3050 8 GB, Ryzen 5 5500 | Series S, 1080p, DLSS desempenho, 60 fps, 4 threads de pré-carga, 256 MB de blobs |
+
+- Os dois perfis deixam a geração de quadros desligada.
+- Na primeira abertura, o launcher lê a placa de vídeo e escolhe o perfil. RTX 3050 escolhe PC Henrik; RTX 5060 ou placa de 12 GB ou mais escolhe PC Rian.
+- Se você mudar um ajuste à mão, o perfil passa a ser **Personalizado**.
+
+A caixa **Pré-carregar shaders e pipelines** fica na tela Jogar e em Configurações do jogo. Ela liga o `LARP_QUAD_PREWARM`, que aquece também as variantes de shader ainda não usadas. O `LARP_PRELOAD` fica sempre desligado, porque com ele ligado o larp só compila e fecha o jogo.
+
 ## Aba Ports (catálogo do PortWatch)
 
 Lista os ports do [PortWatch](https://portwatch-vi.xyz/) com os mesmos números do site (`data/community.json`): nota, etapas (exe rodando, primeiro frame, menu, no mundo, jogável) em %, fps médio e por GPU, fidelidade gráfica, memória, testadores e quedas por hora. Filtros por GPU (NVIDIA, AMD, Intel), RT e busca. Sem rede, usa a cópia em `dados\portwatch.json`.

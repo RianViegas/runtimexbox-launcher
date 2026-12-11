@@ -6,6 +6,18 @@
 # compila e instala sozinho. Nunca usa binario pronto dos ports.
 #
 # Marcadores aceitos em args, env e caminhos: {raiz} {bin} {dados} {jogo} {jogo_dir}
+#
+# Na primeira abertura, cada port larp recebe [port.ajustes] conforme a GPU local:
+# RTX 3050: henrik; RTX 5060 ou 12 GB+ de VRAM: rian; outras: personalizado.
+# Ajustes ja existentes sao preservados. Depois disso, so o seletor de PCs aplica presets.
+# Exemplo (o launcher grava a tabela completa ao salvar; nao copie sobre suas escolhas):
+# [port.ajustes]
+# perfil_pc = "rian"         # rian | henrik | personalizado
+# precarregar = true         # primeira abertura mais demorada, menos engasgos depois
+# threads_precarga = 8       # Rian: 8; Henrik: 4; 0: automatico do larp
+# blobs_memoria_mb = 1024    # Rian: 1024; Henrik: 256. RAM de blobs, nao VRAM.
+# A precarga mantem LARP_PRELOAD=0: aquece no menu e continua jogando.
+# Desligada: desativa QUAD_PREWARM extra, preservando os caches normais em disco.
 
 # Executavel do jogo. Vazio: le config\jogo-exe.txt (o que o Painel antigo usava).
 jogo = ""

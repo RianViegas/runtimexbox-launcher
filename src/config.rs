@@ -79,7 +79,7 @@ pub struct Port {
     #[serde(default)]
     pub env: BTreeMap<String, String>,
     pub saves: Option<Saves>,
-    /// Tela "Configuracoes do jogo" ([port.ajustes]). Ausente: valem as variaveis de [port.env].
+    /// Tela "Configuracoes do jogo" ([port.ajustes]). Ausente: importa [port.env] na primeira abertura.
     #[serde(default)]
     pub ajustes: Option<Ajustes>,
 }
@@ -89,6 +89,13 @@ pub struct Port {
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Ajustes {
+    pub perfil_pc: PerfilPc,
+    /// Aquecimento extra de shaders/variantes antes de liberar o menu, sem sair do jogo.
+    pub precarregar: bool,
+    /// Zero deixa o larp escolher conforme CPU/RAM; numeros explicitos sao limitados a CPU local.
+    pub threads_precarga: u32,
+    /// Limite de blobs retidos na RAM (nao e um limite de VRAM).
+    pub blobs_memoria_mb: u32,
     /// larp run --console: "series-x" (saida 4K, mais memoria de video) | "series-s" (1080p, mais leve)
     pub console: String,
     /// LARP_PROMPTS: "playstation" | "xbox" | "keys"
@@ -115,21 +122,122 @@ pub struct Ajustes {
 
 impl Default for Ajustes {
     fn default() -> Self {
-        Ajustes::padrao_rian()
+        // Configs antigas sem estes campos conservam a escala anterior e os workers automaticos.
+        Self { perfil_pc: PerfilPc::Personalizado, threads_precarga: 0, escala: "performance".into(), ..Ajustes::padrao_rian() }
     }
 }
 
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PerfilPc {
+    Rian,
+    Henrik,
+    #[default]
+    Personalizado,
+}
+
+impl PerfilPc {
+    pub fn nome(self) -> &'static str {
+        match self {
+            Self::Rian => "PC Rian",
+            Self::Henrik => "PC Henrik",
+            Self::Personalizado => "Personalizado",
+        }
+    }
+    pub fn valor(self) -> &'static str {
+        match self {
+            Self::Rian => "rian",
+            Self::Henrik => "henrik",
+            Self::Personalizado => "personalizado",
+        }
+    }
+}
+
+/// Sem efeitos colaterais: a 3050 tem prioridade mesmo com uma leitura imprecisa de VRAM.
+pub fn perfil_da_gpu(nome: &str, vram_mb: Option<u64>) -> PerfilPc {
+    let nome = nome.to_ascii_lowercase();
+    if nome.contains("rtx 3050") {
+        PerfilPc::Henrik
+    } else if nome.contains("rtx 5060") || vram_mb.is_some_and(|mb| mb >= 12 * 1024) {
+        PerfilPc::Rian
+    } else {
+        PerfilPc::Personalizado
+    }
+}
+
+/// Registro local, somente leitura. QWORD evita o estouro de AdapterRAM acima de 4 GB.
+fn detectar_perfil() -> PerfilPc {
+    use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_QWORD, RRF_RT_REG_SZ, RegGetValueW};
+    let largo = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<_>>();
+    let mut melhor = (0u64, PerfilPc::Personalizado);
+    for i in 0..100 {
+        let chave = largo(&format!(r"SYSTEM\CurrentControlSet\Control\Class\{{4d36e968-e325-11ce-bfc1-08002be10318}}\{i:04}"));
+        let mut nome = [0u16; 512];
+        let mut tamanho = std::mem::size_of_val(&nome) as u32;
+        let ok = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                chave.as_ptr(),
+                largo("DriverDesc").as_ptr(),
+                RRF_RT_REG_SZ,
+                std::ptr::null_mut(),
+                nome.as_mut_ptr().cast(),
+                &mut tamanho,
+            )
+        };
+        if ok != 0 {
+            continue;
+        }
+        let nome = String::from_utf16_lossy(&nome[..nome.iter().position(|c| *c == 0).unwrap_or(nome.len())]);
+        let mut memoria = None;
+        for (campo, tipo) in [("HardwareInformation.qwMemorySize", RRF_RT_REG_QWORD), ("HardwareInformation.MemorySize", RRF_RT_REG_DWORD)] {
+            let mut bytes = 0u64;
+            let mut tamanho = std::mem::size_of_val(&bytes) as u32;
+            if unsafe {
+                RegGetValueW(
+                    HKEY_LOCAL_MACHINE,
+                    chave.as_ptr(),
+                    largo(campo).as_ptr(),
+                    tipo,
+                    std::ptr::null_mut(),
+                    (&mut bytes as *mut u64).cast(),
+                    &mut tamanho,
+                )
+            } == 0
+            {
+                memoria = Some(bytes >> 20);
+                break;
+            }
+        }
+        let perfil = perfil_da_gpu(&nome, memoria);
+        // Havendo varios adaptadores registrados, prefere o reconhecido com maior VRAM.
+        let peso = memoria.unwrap_or(match perfil {
+            PerfilPc::Rian => 16 * 1024,
+            PerfilPc::Henrik => 8 * 1024,
+            _ => 0,
+        });
+        if perfil != PerfilPc::Personalizado && peso >= melhor.0 {
+            melhor = (peso, perfil);
+        }
+    }
+    melhor.1
+}
+
 impl Ajustes {
-    /// Como o Rian joga hoje (referencia\Iniciar-Larp.ps1).
+    /// Perfil do Rian: 1440p, DLSS equilibrado, sem geracao de quadros.
     pub fn padrao_rian() -> Self {
         Ajustes {
+            perfil_pc: PerfilPc::Rian,
+            precarregar: true,
+            threads_precarga: 8,
+            blobs_memoria_mb: 1024,
             console: "series-x".into(),
             controle: "playstation".into(),
             tela: "borderless".into(),
             resolucao: "1440p".into(),
             fps: 100,
             dlss: true,
-            escala: "performance".into(),
+            escala: "balanced".into(),
             frame_gen: "off".into(),
             painel: true,
             esconder_mouse: true,
@@ -138,11 +246,40 @@ impl Ajustes {
         }
     }
 
+    pub fn aplicar_perfil(&mut self, perfil: PerfilPc) {
+        if perfil == PerfilPc::Personalizado {
+            self.perfil_pc = perfil;
+            return;
+        }
+        // Preferencias de controle, mouse, tela e co-op continuam sendo do usuario.
+        self.perfil_pc = perfil;
+        self.console = if perfil == PerfilPc::Henrik { "series-s" } else { "series-x" }.into();
+        self.resolucao = if perfil == PerfilPc::Henrik { "1080p" } else if self.resolucao == "4k" { "4k" } else { "1440p" }.into();
+        self.fps = if perfil == PerfilPc::Henrik { 60 } else { 100 };
+        self.dlss = true;
+        self.escala = if perfil == PerfilPc::Henrik { "performance" } else { "balanced" }.into();
+        self.frame_gen = "off".into();
+        self.precarregar = true;
+        self.threads_precarga = if perfil == PerfilPc::Henrik { 4 } else { 8 };
+        self.blobs_memoria_mb = if perfil == PerfilPc::Henrik { 256 } else { 1024 };
+    }
+
+    /// Chamar depois de uma edicao manual, nunca depois do seletor de presets.
+    pub fn marcar_personalizado_se_mudou(&mut self, antes: &Self) {
+        if self != antes {
+            self.perfil_pc = PerfilPc::Personalizado;
+        }
+    }
+
     /// O que as variaveis de [port.env] ja fazem (para a tela abrir mostrando o estado real).
     pub fn de_env(env: &BTreeMap<String, String>) -> Self {
-        let p = Ajustes::padrao_rian();
+        let p = Ajustes::default();
         let v = |k: &str| env.get(k).map(|s| s.trim().to_ascii_lowercase());
         Ajustes {
+            perfil_pc: PerfilPc::Personalizado,
+            precarregar: v("LARP_QUAD_PREWARM").or_else(|| v("LARP_PRELOAD")).map(|s| matches!(s.as_str(), "1" | "on" | "true" | "yes")).unwrap_or(true),
+            threads_precarga: v("LARP_PRELOAD_THREADS").or_else(|| v("LARP_PRELOAD_CPU")).and_then(|s| s.parse().ok()).unwrap_or(0),
+            blobs_memoria_mb: v("LARP_PIPELINE_BLOBS_MEMORY_MB").and_then(|s| s.parse().ok()).unwrap_or(1024),
             console: p.console.clone(),
             controle: v("LARP_PROMPTS").filter(|s| ["playstation", "xbox", "keys"].contains(&s.as_str())).unwrap_or(p.controle),
             tela: if v("LARP_DISPLAY_MODE").as_deref() == Some("windowed") { "windowed".into() } else { p.tela },
@@ -156,6 +293,7 @@ impl Ajustes {
             escala: match v("LARP_UPSCALER_SCALE").as_deref() {
                 Some("quality" | "0.667" | "0.67") => "quality".into(),
                 Some("balanced" | "0.58") => "balanced".into(),
+                Some("performance" | "0.5") => "performance".into(),
                 _ => p.escala,
             },
             frame_gen: v("LARP_FRAME_GENERATION").filter(|s| ["2x", "3x", "4x"].contains(&s.as_str())).unwrap_or(p.frame_gen),
@@ -168,7 +306,16 @@ impl Ajustes {
 
     /// Variaveis que estes ajustes definem (por cima de [port.env]).
     pub fn variaveis(&self) -> Vec<(&'static str, String)> {
+        let cpu = std::thread::available_parallelism().map_or(4, |n| n.get() as u32);
         let mut v = vec![
+            // PRELOAD=1 encerra o processo. A abertura normal ja aquece os shaders/pipelines
+            // conhecidos e segura o menu; QUAD_PREWARM acrescenta variantes ainda nao usadas.
+            ("LARP_PRELOAD", "0".into()),
+            ("LARP_QUAD_PREWARM", if self.precarregar { "1" } else { "0" }.into()),
+            ("LARP_PIPELINE_BLOBS", "1".into()),
+            ("LARP_WARM_MANIFEST", "1".into()),
+            ("LARP_PRELOAD_THREADS", if self.threads_precarga == 0 { "auto".into() } else { self.threads_precarga.clamp(1, 32).min(cpu).to_string() }),
+            ("LARP_PIPELINE_BLOBS_MEMORY_MB", self.blobs_memoria_mb.min(4096).to_string()),
             ("LARP_PROMPTS", self.controle.clone()),
             ("LARP_DISPLAY_MODE", self.tela.clone()),
             ("LARP_BORDERLESS_EXACT", if self.tela == "borderless" { "1" } else { "0" }.into()),
@@ -198,10 +345,17 @@ impl Ajustes {
 impl Port {
     /// Port do larp (usa as variaveis LARP_*): so nele valem controle, tela, resolucao, fps, DLSS e painel.
     pub fn usa_larp(&self) -> bool {
-        self.env.keys().any(|k| k.starts_with("LARP_"))
+        // MiniXS compartilha caminhos LARP_*, mas usa outra CLI e nao oferece estes ajustes.
+        self.args.first().is_some_and(|a| a == "run") && self.env.keys().any(|k| k.starts_with("LARP_"))
     }
     pub fn ajustes_efetivos(&self) -> Ajustes {
-        self.ajustes.clone().unwrap_or_else(|| Ajustes::de_env(&self.env))
+        self.ajustes.clone().unwrap_or_else(|| {
+            let mut a = Ajustes::de_env(&self.env);
+            if let Some(console) = self.args.windows(2).find(|x| x[0] == "--console") {
+                a.console = console[1].clone();
+            }
+            a
+        })
     }
 }
 
@@ -222,11 +376,12 @@ pub fn gravar_ajustes(raiz: &Raiz, id: &str, a: &Ajustes) -> Result<(), String> 
     let txt = fs::read_to_string(&arq).map_err(|e| format!("{}: {e}", arq.display()))?;
     let mut doc: DocumentMut = txt.parse().map_err(|e| format!("{}: {e}", arq.display()))?;
     let ports = doc.get_mut("port").and_then(Item::as_array_of_tables_mut).ok_or("launcher.toml sem [[port]]")?;
-    let t = ports
-        .iter_mut()
-        .find(|t| t.get("id").and_then(|v| v.as_str()) == Some(id))
-        .ok_or(format!("port {id} nao esta no launcher.toml"))?;
+    let t = ports.iter_mut().find(|t| t.get("id").and_then(|v| v.as_str()) == Some(id)).ok_or(format!("port {id} nao esta no launcher.toml"))?;
     let mut aj = Table::new();
+    aj["perfil_pc"] = value(a.perfil_pc.valor());
+    aj["precarregar"] = value(a.precarregar);
+    aj["threads_precarga"] = value(a.threads_precarga as i64);
+    aj["blobs_memoria_mb"] = value(a.blobs_memoria_mb as i64);
     aj["console"] = value(a.console.as_str());
     aj["controle"] = value(a.controle.as_str());
     aj["tela"] = value(a.tela.as_str());
@@ -296,6 +451,38 @@ pub fn carregar(raiz: &Raiz) -> Result<Config, String> {
     }
     let txt = fs::read_to_string(&arq).map_err(|e| format!("{}: {e}", arq.display()))?;
     toml::from_str::<Config>(&txt).map_err(|e| format!("{}: {e}", arq.display()))
+}
+
+/// Migracao unica por port. Ajustes antigos explicitos permanecem personalizados.
+pub fn inicializar_perfis(raiz: &Raiz, cfg: &mut Config) -> Result<(), String> {
+    inicializar_perfis_com(raiz, cfg, detectar_perfil)
+}
+
+fn inicializar_perfis_com(raiz: &Raiz, cfg: &mut Config, detectar: impl FnOnce() -> PerfilPc) -> Result<(), String> {
+    let txt = fs::read_to_string(raiz.config()).map_err(|e| e.to_string())?;
+    let doc: toml_edit::DocumentMut = txt.parse().map_err(|e| format!("config: {e}"))?;
+    let perfil = std::cell::LazyCell::new(detectar);
+    for port in &mut cfg.ports {
+        if !port.usa_larp() {
+            continue;
+        }
+        let ja_gravado = doc.get("port").and_then(|v| v.as_array_of_tables()).is_some_and(|ports| {
+            ports.iter().any(|p| p.get("id").and_then(|v| v.as_str()) == Some(&port.id) && p.get("ajustes").and_then(|a| a.get("perfil_pc")).is_some())
+        });
+        if ja_gravado {
+            continue;
+        }
+        let mut a = port.ajustes_efetivos();
+        if port.ajustes.is_none() {
+            // Quando a GPU nao e reconhecida, de_env conserva os valores anteriores.
+            a.aplicar_perfil(*perfil);
+        } else {
+            a.perfil_pc = PerfilPc::Personalizado;
+        }
+        gravar_ajustes(raiz, &port.id, &a)?;
+        port.ajustes = Some(a);
+    }
+    Ok(())
 }
 
 /// Tira BOM (arquivo gravado pelo PowerShell/Painel antigo), marcas invisiveis de direcao
@@ -426,6 +613,138 @@ pub fn salvar_estado(r: &Raiz, e: &Estado) {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn precarga_aquece_sem_encerrar_e_desliga_so_o_extra() {
+        let mut a = Ajustes::default();
+        assert!(a.precarregar);
+        for ligado in [true, false] {
+            a.precarregar = ligado;
+            let v: BTreeMap<_, _> = a.variaveis().into_iter().collect();
+            assert_eq!(v["LARP_PRELOAD"], "0", "Jogar nunca entra no modo que encerra");
+            assert_eq!(v["LARP_QUAD_PREWARM"], if ligado { "1" } else { "0" });
+            assert_eq!(v["LARP_PIPELINE_BLOBS"], "1", "cache normal continua util sem o extra");
+            assert_eq!(v["LARP_WARM_MANIFEST"], "1");
+            assert_eq!(v["LARP_PRELOAD_THREADS"], "auto");
+        }
+        let antigo: Ajustes = toml::from_str("fps = 72").unwrap();
+        assert!(antigo.precarregar);
+        assert_eq!(antigo.fps, 72);
+    }
+
+    #[test]
+    fn precarga_importa_env_antigo() {
+        let mut env = BTreeMap::from([
+            ("LARP_PRELOAD".into(), " true ".into()),
+            ("LARP_PRELOAD_THREADS".into(), "4".into()),
+            ("LARP_PIPELINE_BLOBS_MEMORY_MB".into(), "256".into()),
+        ]);
+        let a = Ajustes::de_env(&env);
+        assert!(a.precarregar);
+        assert_eq!(a.threads_precarga, 4);
+        assert_eq!(a.blobs_memoria_mb, 256);
+        env.insert("LARP_QUAD_PREWARM".into(), "0".into());
+        assert!(!Ajustes::de_env(&env).precarregar, "opcao extra explicita prevalece");
+        env.remove("LARP_QUAD_PREWARM");
+        env.insert("LARP_PRELOAD".into(), "OFF".into());
+        assert!(!Ajustes::de_env(&env).precarregar);
+    }
+
+    #[test]
+    fn presets_e_personalizacao() {
+        let mut a = Ajustes { controle: "xbox".into(), ldr_menu: true, ..Ajustes::default() };
+        for (perfil, console, resolucao, escala, fps, threads, memoria) in
+            [(PerfilPc::Rian, "series-x", "1440p", "balanced", 100, 8, 1024), (PerfilPc::Henrik, "series-s", "1080p", "performance", 60, 4, 256)]
+        {
+            a.aplicar_perfil(perfil);
+            assert_eq!(
+                (&*a.console, &*a.resolucao, &*a.escala, a.fps, a.threads_precarga, a.blobs_memoria_mb),
+                (console, resolucao, escala, fps, threads, memoria)
+            );
+            assert!(a.precarregar && a.dlss && a.ldr_menu);
+            assert_eq!(a.frame_gen, "off");
+            assert_eq!(a.controle, "xbox");
+            let v: BTreeMap<_, _> = a.variaveis().into_iter().collect();
+            assert_eq!(v["LARP_PIPELINE_BLOBS_MEMORY_MB"], memoria.to_string());
+            let cpu = std::thread::available_parallelism().map_or(4, |n| n.get() as u32);
+            assert_eq!(v["LARP_PRELOAD_THREADS"], threads.min(cpu).to_string());
+            let antes = a.clone();
+            a.marcar_personalizado_se_mudou(&antes);
+            assert_eq!(a.perfil_pc, perfil);
+            a.fps = 72;
+            a.marcar_personalizado_se_mudou(&antes);
+            assert_eq!(a.perfil_pc, PerfilPc::Personalizado);
+            a.aplicar_perfil(PerfilPc::Personalizado);
+            assert_eq!(a.fps, 72);
+        }
+    }
+
+    #[test]
+    fn gpu_detecta_sem_exigir_vram_e_respeita_prioridade() {
+        for (nome, memoria, esperado) in [
+            ("NVIDIA GeForce RTX 3050", None, PerfilPc::Henrik),
+            ("nvidia geforce rtx 3050", Some(16384), PerfilPc::Henrik),
+            ("NVIDIA GeForce RTX 5060 Ti", None, PerfilPc::Rian),
+            ("NVIDIA RTX 5060", Some(8192), PerfilPc::Rian),
+            ("Outra GPU", Some(12288), PerfilPc::Rian),
+            ("Outra GPU", Some(12287), PerfilPc::Personalizado),
+            ("Intel UHD", None, PerfilPc::Personalizado),
+            ("", None, PerfilPc::Personalizado),
+        ] {
+            assert_eq!(perfil_da_gpu(nome, memoria), esperado, "{nome}");
+        }
+    }
+
+    #[test]
+    fn rian_conserva_4k_e_gpu_desconhecida_conserva_env() {
+        let env = BTreeMap::from([("LARP_RESOLUTION".into(), "4k".into()), ("LARP_FRAME_RATE".into(), "72".into())]);
+        let mut a = Ajustes::de_env(&env);
+        let antes = a.clone();
+        a.aplicar_perfil(perfil_da_gpu("GPU desconhecida", None));
+        assert_eq!(a, antes);
+        a.aplicar_perfil(PerfilPc::Rian);
+        assert_eq!(a.resolucao, "4k");
+        a.aplicar_perfil(PerfilPc::Henrik);
+        assert_eq!(a.resolucao, "1080p");
+        a.aplicar_perfil(PerfilPc::Rian);
+        assert_eq!(a.resolucao, "1440p");
+    }
+
+    #[test]
+    fn minixs_nao_herda_suporte_por_ter_caminhos_larp() {
+        let c: Config = toml::from_str(MODELO).unwrap();
+        assert!(c.port("larp").unwrap().usa_larp());
+        assert!(c.port("larp-amd").unwrap().usa_larp());
+        assert!(!c.port("minixs").unwrap().usa_larp());
+        let mut fork = c.port("larp").unwrap().clone();
+        fork.id = "meu-fork".into();
+        fork.nome = "Fork com outro nome".into();
+        assert!(fork.usa_larp());
+    }
+
+    #[test]
+    fn migracao_unica_preserva_edicoes_e_config_antiga() {
+        let dir = std::env::temp_dir().join(format!("rxl-perfis-{}", std::process::id()));
+        let raiz = Raiz(dir.clone());
+        fs::create_dir_all(dir.join("config")).unwrap();
+        fs::write(raiz.config(), MODELO).unwrap();
+        let mut c = carregar(&raiz).unwrap();
+        // Um port com ajustes antigos nao perde escolhas manuais ao migrar.
+        let mut antigo = Ajustes::default();
+        antigo.fps = 73;
+        antigo.resolucao = "4k".into();
+        c.ports[1].ajustes = Some(antigo.clone());
+        inicializar_perfis_com(&raiz, &mut c, || PerfilPc::Henrik).unwrap();
+        assert_eq!(c.ports[0].ajustes_efetivos().perfil_pc, PerfilPc::Henrik);
+        assert_eq!(c.ports[1].ajustes_efetivos(), antigo);
+        assert!(c.ports[2].ajustes.is_none());
+        let mut c = carregar(&raiz).unwrap();
+        let salvo = c.ports[0].ajustes_efetivos();
+        inicializar_perfis_com(&raiz, &mut c, || panic!("nao detectar de novo")).unwrap();
+        assert_eq!(c.ports[0].ajustes_efetivos(), salvo);
+        assert!(fs::read_to_string(raiz.config()).unwrap().contains("# Configuracao do launcher"));
+        fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn principal_e_opcao() {
         let cfg: Config = toml::from_str(MODELO).unwrap();
@@ -451,10 +770,7 @@ mod testes {
         assert_eq!(l.patches, vec!["larp-painel2.patch"]);
         let r = Raiz(PathBuf::from(r"C:\RX"));
         assert_eq!(l.expandir("{bin}\\dlss", &r, None), r"C:\RX\larp\bin\dlss");
-        assert_eq!(
-            l.expandir("{jogo_dir}", &r, Some(Path::new(r"D:\G\game.exe"))),
-            r"D:\G"
-        );
+        assert_eq!(l.expandir("{jogo_dir}", &r, Some(Path::new(r"D:\G\game.exe"))), r"D:\G");
     }
 
     #[test]
@@ -466,7 +782,8 @@ mod testes {
         let cfg = super::carregar(&r).unwrap();
         let larp = cfg.port("larp").unwrap();
         // sem [port.ajustes], a tela mostra o que o env ja faz: o padrao do Rian
-        assert_eq!(larp.ajustes_efetivos(), super::Ajustes::padrao_rian());
+        assert_eq!(larp.ajustes_efetivos().escala, "performance");
+        assert_eq!(larp.ajustes_efetivos().perfil_pc, PerfilPc::Personalizado);
         let mut a = super::Ajustes::padrao_rian();
         a.controle = "xbox".into();
         a.fps = 144;
