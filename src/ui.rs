@@ -1018,36 +1018,60 @@ impl App {
                                 }
                             });
                         });
-                        ui.horizontal_wrapped(|ui| {
+                        // barra da nota, como no site, e as etapas embaixo (alcancadas acesas)
+                        ui.add_space(4.0);
+                        barra(ui, ui.available_width(), 12.0, it.nota.unwrap_or(0.0) as f32 / 100.0, AZUL);
+                        ui.horizontal(|ui| {
                             for (i, (_, nome)) in ETAPAS.iter().enumerate() {
-                                let v = it.etapas[i] as f32;
-                                let cor = if v >= 0.999 { SUCESSO } else if v > 0.0 { LARANJA } else { branco(0x30) };
-                                ui.add(egui::ProgressBar::new(v).desired_width(118.0).desired_height(18.0).fill(cor).text(RichText::new(format!("{nome} {:.0}%", v * 100.0)).size(11.0).color(Color32::BLACK)));
+                                let feita = it.etapas[i] > 0.0;
+                                let (r, _) = ui.allocate_exact_size(vec2(8.0, 14.0), Sense::hover());
+                                ui.painter().circle_filled(r.center(), 3.5, if feita { AZUL } else { branco(0x40) });
+                                ui.label(RichText::new(*nome).size(12.0).color(if feita { TEXTO } else { CINZA }));
+                                ui.add_space(8.0);
                             }
                         });
-                        ui.horizontal_wrapped(|ui| {
-                            let fps = if gpu.is_empty() { it.fps } else { it.fps_gpu(&gpu).or(it.fps) };
-                            let faixa = it.fps_faixa.map(|(a, b)| format!(" ({a:.1}–{b:.1})")).unwrap_or_default();
-                            ui.label(RichText::new("Taxa de quadros").size(12.0).color(SUAVE));
-                            ui.label(semi(fps.map(|f| format!("{f:.1} fps{faixa}")).unwrap_or("sem medição".into()), 15.0).color(LARANJA));
-                            let por: Vec<String> = it.por_gpu.iter().filter(|x| x.1 > 0).filter_map(|(g, _, f)| f.map(|f| format!("{g} {f:.1}"))).collect();
-                            if !por.is_empty() {
-                                ui.label(RichText::new(format!("[{}]", por.join(" · "))).size(12.0).color(CINZA));
+                        ui.add_space(4.0);
+                        // tres barras: taxa de quadros, fidelidade e memoria
+                        let fps = if gpu.is_empty() { it.fps } else { it.fps_gpu(&gpu).or(it.fps) };
+                        let mem = match (it.vram, it.ram) {
+                            (Some(v), Some(r)) => format!("{v:.1} GB de vídeo | {r:.0} GB de RAM"),
+                            (Some(v), None) => format!("{v:.1} GB de vídeo"),
+                            _ => "–".into(),
+                        };
+                        let faixa = it.fps_faixa.map(|(a, b)| format!("{a:.1}–{b:.1} fps")).unwrap_or_default();
+                        let trilhas = [
+                            ("Taxa de quadros", fps.map(|f| format!("{f:.1} fps")).unwrap_or("–".into()), it.barra_fps, faixa),
+                            ("Fidelidade gráfica", it.fidelidade.map(|f| format!("{:.0}%", f * 100.0)).unwrap_or("–".into()), it.barra_fid, String::new()),
+                            ("Uso de memória", mem, it.barra_mem, String::new()),
+                        ];
+                        let larg = (ui.available_width() - 2.0 * 24.0) / 3.0;
+                        ui.horizontal(|ui| {
+                            for (i, (nome, valor, frac, dica)) in trilhas.iter().enumerate() {
+                                if i > 0 {
+                                    ui.add_space(24.0);
+                                }
+                                let resp = ui.allocate_ui_with_layout(vec2(larg, 34.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                                    ui.set_width(larg);
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new(*nome).size(12.0).color(TEXTO2));
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            ui.label(RichText::new(valor).size(12.0).color(SUAVE));
+                                        });
+                                    });
+                                    barra(ui, larg, 5.0, *frac as f32, VIOLETA);
+                                });
+                                if !dica.is_empty() {
+                                    resp.response.on_hover_text(dica);
+                                }
                             }
-                            ui.add_space(10.0);
-                            ui.label(RichText::new("Fidelidade gráfica").size(12.0).color(SUAVE));
-                            ui.label(semi(it.fidelidade.map(|f| format!("{:.0}%", f * 100.0)).unwrap_or("–".into()), 15.0).color(TEXTO2));
-                            ui.add_space(10.0);
-                            ui.label(RichText::new("Memória").size(12.0).color(SUAVE));
-                            let mem = match (it.vram, it.ram) {
-                                (Some(v), Some(r)) => format!("{v:.1} GB de vídeo | {r:.0} GB de RAM"),
-                                (Some(v), None) => format!("{v:.1} GB de vídeo"),
-                                _ => "–".into(),
-                            };
-                            ui.label(RichText::new(mem).size(13.0).color(TEXTO2));
-                            ui.add_space(10.0);
-                            let quedas = it.quedas_h.map(|q| format!(" · {q:.2} quedas/h")).unwrap_or_default();
-                            ui.label(RichText::new(format!("{} testadores · {} relatos{quedas}", it.testadores, it.relatos)).size(12.0).color(CINZA));
+                        });
+                        ui.horizontal(|ui| {
+                            let quedas = it.quedas_h.map(|q| format!("{q:.2} quedas/h")).unwrap_or("– quedas/h".into());
+                            ui.label(RichText::new(format!("{} testadores · {} relatos · {quedas}", it.relatos, it.testadores)).size(12.0).color(CINZA));
+                            let por: Vec<String> = it.por_gpu.iter().filter(|x| x.1 > 0).filter_map(|(g, _, f)| f.map(|f| format!("{g} {f:.1} fps"))).collect();
+                            if !por.is_empty() {
+                                ui.label(RichText::new(format!("· {}", por.join(" · "))).size(12.0).color(CINZA));
+                            }
                         });
                     });
                     ui.add_space(8.0);
@@ -1937,6 +1961,21 @@ fn arg_depois(args: &[String], chave: &str) -> Option<String> {
 fn lancador(port: &Port) -> String {
     let exe = std::path::Path::new(&port.exe).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
     format!("{exe} {}", port.args.join(" "))
+}
+
+const AZUL: Color32 = Color32::from_rgb(0x3B, 0x9C, 0xF5);
+const VIOLETA: Color32 = Color32::from_rgb(0x7B, 0x6C, 0xF6);
+
+/// Barra de progresso fina (trilho escuro + preenchimento), no visual do PortWatch.
+fn barra(ui: &mut egui::Ui, largura: f32, altura: f32, frac: f32, cor: Color32) {
+    let (r, _) = ui.allocate_exact_size(vec2(largura.max(10.0), altura), Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(r, altura / 2.0, branco(0x14));
+    let f = frac.clamp(0.0, 1.0);
+    if f > 0.0 {
+        let cheio = Rect::from_min_size(r.min, vec2((r.width() * f).max(altura), altura));
+        p.rect_filled(cheio, altura / 2.0, cor);
+    }
 }
 
 /// Abre um endereco https no navegador padrao (so https, para nao executar nada).

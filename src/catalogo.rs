@@ -36,6 +36,10 @@ pub struct Item {
     pub alcancou: String,
     /// fracao 0..1 de cada etapa, na ordem de ETAPAS
     pub etapas: [f64; 5],
+    /// barras do site (0..1): taxa de quadros, fidelidade e memoria (lab.tracks)
+    pub barra_fps: f64,
+    pub barra_fid: f64,
+    pub barra_mem: f64,
     pub fps: Option<f64>,
     pub fps_faixa: Option<(f64, f64)>,
     /// fidelidade grafica 0..1
@@ -52,7 +56,14 @@ pub struct Item {
 
 impl Item {
     pub fn url(&self) -> String {
-        format!("https://github.com/{}", self.repo)
+        let primeiro = self.repo.split('/').next().unwrap_or("");
+        if self.repo.starts_with("https://") {
+            self.repo.clone()
+        } else if primeiro.contains('.') {
+            format!("https://{}", self.repo)
+        } else {
+            format!("https://github.com/{}", self.repo)
+        }
     }
     /// Testado nessa GPU (com relatos)?
     pub fn tem_gpu(&self, gpu: &str) -> bool {
@@ -135,6 +146,9 @@ pub fn interpretar(txt: &str) -> Result<Catalogo, String> {
             nota: f(&b["lab"]["score"]).or_else(|| f(&b["siteScore"])),
             alcancou: b["lab"]["reached"].as_str().unwrap_or_default().to_string(),
             etapas,
+            barra_fps: f(&b["lab"]["tracks"]["perf"]).unwrap_or(0.0).clamp(0.0, 1.0),
+            barra_fid: f(&b["lab"]["tracks"]["render"]).or_else(|| f(&gta["render"])).unwrap_or(0.0).clamp(0.0, 1.0),
+            barra_mem: f(&b["lab"]["tracks"]["memory"]).unwrap_or(0.0).clamp(0.0, 1.0),
             fps: f(&gta["fps"]),
             fps_faixa: faixa,
             fidelidade: f(&gta["render"]),
@@ -219,10 +233,22 @@ pub fn normalizar_repo(s: &str) -> Result<String, String> {
     }
 }
 
-/// Mesmo repositorio (sem diferenciar maiusculas, com ou sem https://github.com/ e .git)?
+/// dono/projeto, sem host (o espelho git.larpcity.xyz/larpcity/larp vale como larpcity/larp do GitHub).
+fn dono_projeto(s: &str) -> Option<String> {
+    let s = crate::config::limpar_caminho(s);
+    let s = s.trim_end_matches('/').trim_end_matches(".git");
+    let s = s.split("://").last().unwrap_or(s);
+    let s = s.strip_prefix("git@").map(|x| x.replacen(':', "/", 1)).unwrap_or(s.to_string());
+    let partes: Vec<&str> = s.split('/').filter(|x| !x.is_empty()).collect();
+    // com host (tem ponto no primeiro pedaco): os dois seguintes; sem host: os dois primeiros
+    let (d, p) = if partes.first().is_some_and(|x| x.contains('.')) { (partes.get(1)?, partes.get(2)?) } else { (partes.first()?, partes.get(1)?) };
+    Some(format!("{d}/{}", p.trim_end_matches(".git")).to_lowercase())
+}
+
+/// Mesmo repositorio (sem diferenciar maiusculas, host, https:// ou .git)?
 pub fn mesmo_repo(a: &str, b: &str) -> bool {
-    match (normalizar_repo(a), normalizar_repo(b)) {
-        (Ok(x), Ok(y)) => x.eq_ignore_ascii_case(&y),
+    match (dono_projeto(a), dono_projeto(b)) {
+        (Some(x), Some(y)) => x == y,
         _ => false,
     }
 }
@@ -350,6 +376,9 @@ mod testes {
         assert!(normalizar_repo("nada").is_err());
         assert!(normalizar_repo("").is_err());
         assert!(mesmo_repo("https://github.com/larpcity/larp.git", "LarpCity/Larp"));
+        assert!(mesmo_repo("https://github.com/larpcity/larp.git", "git.larpcity.xyz/larpcity/larp"));
+        assert!(mesmo_repo("git@github.com:a/b.git", "https://github.com/a/b/tree/main"));
+        assert!(!mesmo_repo("a/b", "a/c"));
     }
 
     #[test]
