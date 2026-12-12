@@ -1228,7 +1228,29 @@ impl App {
                         };
                     }
                 });
-                ui.label(RichText::new("O port principal é o que tem principal = true em config\\launcher.toml.").size(12.0).color(SUAVE));
+                ui.horizontal(|ui| {
+                    ui.label("Port principal:");
+                    let atual = self.cfg.principal().map(|x| x.id.clone()).unwrap_or_default();
+                    let mut esc = atual.clone();
+                    let nome = self.cfg.port(&atual).map(|x| x.nome.clone()).unwrap_or_else(|| "nenhum".into());
+                    egui::ComboBox::from_id_salt("port_principal").selected_text(nome).show_ui(ui, |ui| {
+                        for p in self.cfg.ativos() {
+                            ui.selectable_value(&mut esc, p.id.clone(), p.nome.as_str());
+                        }
+                    });
+                    if esc != atual {
+                        self.aviso = match crate::config::gravar_principal(&self.raiz, &esc) {
+                            Ok(()) => {
+                                for p in self.cfg.ports.iter_mut() {
+                                    p.principal = p.id == esc;
+                                }
+                                "Port principal salvo em config\\launcher.toml.".into()
+                            }
+                            Err(e) => format!("Não consegui salvar: {e}"),
+                        };
+                    }
+                });
+                ui.label(RichText::new("O principal é o que atualiza sozinho ao abrir e serve de modelo para os ports incluídos.").size(12.0).color(SUAVE));
                 rotulo(ui, "PASTAS");
                 ui.horizontal_wrapped(|ui| {
                     let jogo = self.cfg.jogo(&self.raiz).and_then(|j| j.parent().map(|p| p.to_path_buf()));

@@ -400,6 +400,30 @@ pub fn gravar_ajustes(raiz: &Raiz, id: &str, a: &Ajustes) -> Result<(), String> 
     fs::write(&arq, novo).map_err(|e| format!("{}: {e}", arq.display()))
 }
 
+/// Marca `principal = true` so no port `id` e tira a marca dos outros, mantendo o resto do arquivo.
+pub fn gravar_principal(raiz: &Raiz, id: &str) -> Result<(), String> {
+    use toml_edit::{DocumentMut, Item, value};
+    let arq = raiz.config();
+    let txt = fs::read_to_string(&arq).map_err(|e| format!("{}: {e}", arq.display()))?;
+    let mut doc: DocumentMut = txt.parse().map_err(|e| format!("{}: {e}", arq.display()))?;
+    let ports = doc.get_mut("port").and_then(Item::as_array_of_tables_mut).ok_or("launcher.toml sem [[port]]")?;
+    let mut achou = false;
+    for t in ports.iter_mut() {
+        if t.get("id").and_then(|v| v.as_str()) == Some(id) {
+            t["principal"] = value(true);
+            achou = true;
+        } else {
+            t.remove("principal");
+        }
+    }
+    if !achou {
+        return Err(format!("port {id} nao esta no launcher.toml"));
+    }
+    let novo = doc.to_string();
+    toml::from_str::<Config>(&novo).map_err(|e| format!("config ficaria invalida: {e}"))?;
+    fs::write(&arq, novo).map_err(|e| format!("{}: {e}", arq.display()))
+}
+
 #[derive(Deserialize, Clone, Debug)]
 pub struct Saves {
     pub sub: String,
