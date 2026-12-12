@@ -285,6 +285,7 @@ impl Ajustes {
             tela: if v("LARP_DISPLAY_MODE").as_deref() == Some("windowed") { "windowed".into() } else { p.tela },
             resolucao: match v("LARP_RESOLUTION").as_deref() {
                 Some("1080p" | "1920x1080") => "1080p".into(),
+                Some("1440p" | "2560x1440") => "1440p".into(),
                 Some("4k" | "2160p" | "3840x2160") => "4k".into(),
                 _ => p.resolucao,
             },
@@ -320,11 +321,13 @@ impl Ajustes {
             ("LARP_DISPLAY_MODE", self.tela.clone()),
             ("LARP_BORDERLESS_EXACT", if self.tela == "borderless" { "1" } else { "0" }.into()),
             // Series S sai sempre em 1080p; a resolucao escolhida so vale no Series X.
-            ("LARP_RESOLUTION", if self.console == "series-s" { "1080p".into() } else { self.resolucao.clone() }),
+            // Tamanho por extenso (2560x1440): o vodka so aceita assim; o larp aceita os dois.
+            ("LARP_RESOLUTION", tamanho_saida(if self.console == "series-s" { "1080p" } else { &self.resolucao }).into()),
             ("LARP_FRAME_RATE", self.fps.clamp(1, 1000).to_string()),
         ];
         if self.dlss {
-            v.extend([("LARP_UPSCALER", "dlss".into()), ("LARP_UPSCALER_SCALE", self.escala.clone())]);
+            // Escala em numero: o vodka recusa "quality" e caia no padrao 0.5.
+            v.extend([("LARP_UPSCALER", "dlss".into()), ("LARP_UPSCALER_SCALE", escala_numero(&self.escala).into())]);
             if matches!(self.frame_gen.as_str(), "2x" | "3x" | "4x") {
                 v.extend([("LARP_FRAME_GENERATION", self.frame_gen.clone()), ("LARP_FRAME_GENERATOR", "dlss".into())]);
             } else {
@@ -422,6 +425,26 @@ pub fn gravar_principal(raiz: &Raiz, id: &str) -> Result<(), String> {
     let novo = doc.to_string();
     toml::from_str::<Config>(&novo).map_err(|e| format!("config ficaria invalida: {e}"))?;
     fs::write(&arq, novo).map_err(|e| format!("{}: {e}", arq.display()))
+}
+
+/// "1440p" -> "2560x1440" (valor que larp e vodka aceitam em LARP_RESOLUTION).
+pub fn tamanho_saida(r: &str) -> &str {
+    match r {
+        "1080p" => "1920x1080",
+        "4k" => "3840x2160",
+        "1440p" => "2560x1440",
+        outro => outro,
+    }
+}
+
+/// "quality" -> "0.667" (valor que larp e vodka aceitam em LARP_UPSCALER_SCALE).
+pub fn escala_numero(e: &str) -> &str {
+    match e {
+        "quality" => "0.667",
+        "balanced" => "0.58",
+        "performance" => "0.5",
+        outro => outro,
+    }
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -831,10 +854,10 @@ mod testes {
         b.console = "series-s".into();
         b.resolucao = "4k".into();
         let w: std::collections::BTreeMap<_, _> = b.variaveis().into_iter().collect();
-        assert_eq!(w["LARP_UPSCALER_SCALE"], "quality");
+        assert_eq!(w["LARP_UPSCALER_SCALE"], "0.667");
         assert_eq!(w["LARP_FRAME_GENERATION"], "3x");
         assert_eq!(w["LARP_FRAME_GENERATOR"], "dlss");
-        assert_eq!(w["LARP_RESOLUTION"], "1080p");
+        assert_eq!(w["LARP_RESOLUTION"], "1920x1080");
         b.frame_gen = "off".into();
         let w: std::collections::BTreeMap<_, _> = b.variaveis().into_iter().collect();
         assert_eq!(w["LARP_FRAME_GENERATION"], "off");
