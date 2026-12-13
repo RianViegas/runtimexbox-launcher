@@ -1533,6 +1533,10 @@ impl App {
                                 ui.label(RichText::new("Precisa do DLSS ligado.").color(SUAVE));
                             }
                         });
+                        grupo(m, "RAY TRACING", "LARP_RT", |ui| {
+                            chip(ui, &mut a.rt, true, "Ligado (hardware)");
+                            chip(ui, &mut a.rt, false, "Desligado (mais fps)");
+                        });
                         grupo(m, "PAINEL DE DESEMPENHO", "LARP_PERF_OVERLAY, LARP_PERF_COMPACT, LARP_PANEL_CORNER", |ui| {
                             chip(ui, &mut a.painel, true, "Compacto, canto superior direito");
                             chip(ui, &mut a.painel, false, "Desligado");

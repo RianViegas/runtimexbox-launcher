@@ -115,6 +115,8 @@ pub struct Ajustes {
     pub escala: String,
     /// LARP_FRAME_GENERATION com DLSS: "off" | "2x" | "3x" | "4x" (so com DLSS ligado)
     pub frame_gen: String,
+    /// LARP_RT: ray tracing por hardware (true) ou desligado (off: o jogo traça raios num TLAS vazio)
+    pub rt: bool,
     /// Painel de desempenho compacto no canto superior direito
     pub painel: bool,
     pub esconder_mouse: bool,
@@ -242,6 +244,7 @@ impl Ajustes {
             dlss: true,
             escala: "balanced".into(),
             frame_gen: "off".into(),
+            rt: true,
             painel: true,
             esconder_mouse: true,
             tela_acordada: true,
@@ -301,6 +304,7 @@ impl Ajustes {
                 _ => p.escala,
             },
             frame_gen: v("LARP_FRAME_GENERATION").filter(|s| ["2x", "3x", "4x"].contains(&s.as_str())).unwrap_or(p.frame_gen),
+            rt: v("LARP_RT").as_deref() != Some("off"),
             painel: v("LARP_PERF_OVERLAY").is_some_and(|s| !matches!(s.as_str(), "" | "0" | "off")),
             esconder_mouse: true,
             tela_acordada: true,
@@ -327,6 +331,7 @@ impl Ajustes {
             // Tamanho por extenso (2560x1440): o vodka so aceita assim; o larp aceita os dois.
             ("LARP_RESOLUTION", tamanho_saida(if self.console == "series-s" { "1080p" } else { &self.resolucao }).into()),
             ("LARP_FRAME_RATE", self.fps.clamp(1, 1000).to_string()),
+            ("LARP_RT", if self.rt { "hardware" } else { "off" }.into()),
         ];
         if self.dlss {
             // Escala em numero: o vodka recusa "quality" e caia no padrao 0.5.
@@ -396,6 +401,7 @@ pub fn gravar_ajustes(raiz: &Raiz, id: &str, a: &Ajustes) -> Result<(), String> 
     aj["dlss"] = value(a.dlss);
     aj["escala"] = value(a.escala.as_str());
     aj["frame_gen"] = value(a.frame_gen.as_str());
+    aj["rt"] = value(a.rt);
     aj["painel"] = value(a.painel);
     aj["esconder_mouse"] = value(a.esconder_mouse);
     aj["tela_acordada"] = value(a.tela_acordada);
