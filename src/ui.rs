@@ -392,7 +392,7 @@ fn linha_status(ui: &mut egui::Ui, texto: &str, cor: Color32) {
 
 /// Acao primaria: contraste alto e foco/teclado fornecidos pelo egui.
 fn botao_principal(ui: &mut egui::Ui, texto: &str, ativo: bool) -> egui::Response {
-    ui.add_enabled(ativo, egui::Button::new(semi(texto, 17.0).color(Color32::WHITE)).fill(DESTAQUE).corner_radius(12).min_size(vec2(216.0, 56.0)))
+    ui.add_enabled(ativo, egui::Button::new(semi(texto, 16.0).color(Color32::WHITE)).fill(DESTAQUE).corner_radius(10).min_size(tam_botao(ui)))
 }
 
 fn botao_atualizar(ui: &mut egui::Ui, pendentes: usize, ativo: bool) -> egui::Response {
@@ -402,17 +402,22 @@ fn botao_atualizar(ui: &mut egui::Ui, pendentes: usize, ativo: bool) -> egui::Re
         egui::Button::new(semi(texto, 14.0))
             .fill(ELEVADO)
             .stroke(Stroke::new(1.0, if pendentes > 0 { OURO } else { LINHA }))
-            .min_size(vec2(192.0, 40.0))
-            .corner_radius(12),
+            .min_size(tam_botao(ui))
+            .corner_radius(10),
     )
     .on_hover_text("Confere o launcher e todos os ports e mostra o que mudou")
 }
 
-const TAM_BOTAO: [f32; 2] = [220.0, 44.0];
+const TAM_BOTAO: [f32; 2] = [230.0, 44.0];
+
+/// Todos os botoes do mesmo tamanho; em tela estreita ocupam a largura disponivel.
+fn tam_botao(ui: &egui::Ui) -> egui::Vec2 {
+    vec2(TAM_BOTAO[0].min(ui.available_width().max(120.0)), TAM_BOTAO[1])
+}
 
 fn botao(ui: &mut egui::Ui, texto: &str, ativo: bool) -> bool {
     // todos do mesmo tamanho: tela limpa e alinhada
-    let b = egui::Button::new(RichText::new(texto).size(15.0)).corner_radius(10).min_size(TAM_BOTAO.into());
+    let b = egui::Button::new(RichText::new(texto).size(15.0)).corner_radius(10).truncate().min_size(tam_botao(ui));
     ui.add_enabled(ativo, b).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
@@ -1440,12 +1445,13 @@ impl App {
                 });
             });
             ui.add_space(6.0);
+            rotulo(ui, "PORT");
+            largura_chips(ui);
             ui.horizontal_wrapped(|ui| {
-                rotulo(ui, "PORT");
+                ui.spacing_mut().item_spacing = vec2(ESPACO_CHIP, ESPACO_CHIP);
                 for p in self.cfg.ativos().cloned().collect::<Vec<_>>() {
                     let sel = p.id == port.id;
-                    let r = ui.add(egui::Button::selectable(sel, RichText::new(&p.nome).size(15.0)).min_size(vec2(110.0, 32.0)).corner_radius(8));
-                    if r.clicked() && !sel {
+                    if chip_sel(ui, sel, &p.nome) && !sel {
                         self.sel = p.id.clone();
                     }
                 }
@@ -1454,20 +1460,15 @@ impl App {
             let a = &mut self.ajuste.as_mut().unwrap().1;
             grupo(ui, "PERFIL DE HARDWARE", "Um preset aplica ajustes graficos a este port. Alteracoes manuais viram Personalizado; clique em Salvar para gravar.", |ui| {
                 ui.add_enabled_ui(larp, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        for (perfil, texto) in [
-                            (PerfilPc::Rian, "PC Rian · RTX 5060 Ti 16 GB · Xeon E5-2680 v4 · 32 GB RAM"),
-                            (PerfilPc::Henrik, "PC Henrik · RTX 3050 8 GB · Ryzen 5 5500 · 16 GB RAM"),
-                            (PerfilPc::Personalizado, "Personalizado"),
-                        ] {
-                            let selecionado = a.perfil_pc == perfil;
-                            if ui.add(egui::Button::new(RichText::new(texto).size(13.0))
-                                .fill(if selecionado { ACENTO_FUNDO } else { ELEVADO })
-                                .stroke(Stroke::new(1.0, if selecionado { DESTAQUE } else { LINHA })).corner_radius(12)).clicked() {
-                                a.aplicar_perfil(perfil);
-                            }
+                    for (perfil, texto) in [
+                        (PerfilPc::Rian, "PC Rian · RTX 5060 Ti 16 GB · Xeon E5-2680 v4 · 32 GB"),
+                        (PerfilPc::Henrik, "PC Henrik · RTX 3050 8 GB · Ryzen 5 5500 · 32 GB"),
+                        (PerfilPc::Personalizado, "Personalizado"),
+                    ] {
+                        if chip_sel(ui, a.perfil_pc == perfil, texto) {
+                            a.aplicar_perfil(perfil);
                         }
-                    });
+                    }
                 });
             });
             let antes = a.clone();
@@ -1485,23 +1486,25 @@ impl App {
                 });
             });
             ui.scope(|ui| {
-                ui.columns(3, |c| {
-                    let [e, m, d] = c else { return };
+                let n = colunas(ui.available_width(), 3);
+                ui.columns(n, |c| {
+                    // 3 colunas largas; 2 ou 1 em janela estreita (os blocos descem para baixo)
+                    let (ie, im, id) = match n { 3 => (0, 1, 2), 2 => (0, 1, 1), _ => (0, 0, 0) };
                     if larp {
-                        grupo(e, "CONSOLE", "larp run --console", |ui| {
+                        grupo(&mut c[ie], "CONSOLE", "larp run --console", |ui| {
                             chip(ui, &mut a.console, "series-x".to_string(), "Series X · até 4K");
                             chip(ui, &mut a.console, "series-s".to_string(), "Series S (1080p, mais leve)");
                         });
-                        grupo(e, "CONTROLE / BOTÕES NA TELA", "LARP_PROMPTS", |ui| {
+                        grupo(&mut c[ie], "CONTROLE / BOTÕES NA TELA", "LARP_PROMPTS", |ui| {
                             for (v, t) in [("playstation", "PlayStation"), ("xbox", "Xbox"), ("keys", "Teclado e mouse")] {
                                 chip(ui, &mut a.controle, v.to_string(), t);
                             }
                         });
-                        grupo(e, "MODO DE TELA", "LARP_DISPLAY_MODE, LARP_BORDERLESS_EXACT", |ui| {
+                        grupo(&mut c[ie], "MODO DE TELA", "LARP_DISPLAY_MODE, LARP_BORDERLESS_EXACT", |ui| {
                             chip(ui, &mut a.tela, "borderless".to_string(), "Tela cheia sem borda");
                             chip(ui, &mut a.tela, "windowed".to_string(), "Janela");
                         });
-                        grupo(e, "RESOLUÇÃO DE SAÍDA", "LARP_RESOLUTION", |ui| {
+                        grupo(&mut c[ie], "RESOLUÇÃO DE SAÍDA", "LARP_RESOLUTION", |ui| {
                             if a.console == "series-s" {
                                 // Series S sai sempre em 1080p (o larp ignora 1440p e 4K nele).
                                 ui.add_enabled_ui(false, |ui| chip(ui, &mut "1080p".to_string(), "1080p".to_string(), "1080p (fixa no Series S)"));
@@ -1511,32 +1514,32 @@ impl App {
                                 }
                             }
                         });
-                        grupo(m, "LIMITE DE FPS (1 A 1000)", "LARP_FRAME_RATE", |ui| {
-                            ui.add(egui::DragValue::new(&mut a.fps).range(1..=1000).speed(1.0).suffix(" fps"));
+                        grupo(&mut c[im], "LIMITE DE FPS (1 A 1000)", "LARP_FRAME_RATE", |ui| {
                             for n in [60u32, 100, 144] {
-                                if ui.add(egui::Button::selectable(a.fps == n, n.to_string()).min_size(vec2(48.0, 30.0)).corner_radius(8)).clicked() {
+                                if chip_sel(ui, a.fps == n, &format!("{n} fps")) {
                                     a.fps = n;
                                 }
                             }
+                            let cw = ui.data(|d| d.get_temp::<f32>(id_chip())).unwrap_or(CHIP_MIN);
+                            ui.add_sized(vec2(cw, ALTURA_CHIP), egui::DragValue::new(&mut a.fps).range(1..=1000).speed(1.0).prefix("outro: ").suffix(" fps"));
                         });
-                        grupo(m, "DLSS (ESCALA DE RENDER)", "LARP_UPSCALER, LARP_UPSCALER_SCALE", |ui| {
+                        grupo(&mut c[im], "DLSS (ESCALA DE RENDER)", "LARP_UPSCALER, LARP_UPSCALER_SCALE", |ui| {
                             // resolucao interna de cada escala, a partir da saida escolhida (Series S sai sempre em 1080p)
                             let saida = crate::config::tamanho_saida(if a.console == "series-s" { "1080p" } else { &a.resolucao }).to_string();
                             let (sw, sh) = saida.split_once('x').and_then(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))).unwrap_or((0.0, 0.0));
                             chip(ui, &mut a.dlss, false, "Desligado");
-                            for (v, t) in [("quality", "Qualidade (0.67)"), ("balanced", "Equilibrado (0.58)"), ("performance", "Desempenho (0.5)")] {
+                            for (v, t) in [("quality", "Qualidade"), ("balanced", "Equilibrado"), ("performance", "Desempenho")] {
                                 let sel = a.dlss && a.escala == v;
                                 let k: f32 = crate::config::escala_numero(v).parse().unwrap_or(1.0);
                                 let t = if sw > 0.0 { format!("{t} · {}x{}", (sw * k).round(), (sh * k).round()) } else { t.to_string() };
-                                let b = egui::Button::selectable(sel, t).min_size(vec2(48.0, 30.0)).corner_radius(8);
-                                if ui.add(b).clicked() {
+                                if chip_sel(ui, sel, &t) {
                                     a.dlss = true;
                                     a.escala = v.to_string();
                                 }
                             }
                             ui.label(RichText::new(format!("Resolução interna; o DLSS sobe para a saída {saida}.")).size(12.0).color(SUAVE));
                         });
-                        grupo(m, "GERAÇÃO DE QUADROS (FRAME GEN)", "LARP_FRAME_GENERATION, LARP_FRAME_GENERATOR=dlss", |ui| {
+                        grupo(&mut c[im], "GERAÇÃO DE QUADROS (FRAME GEN)", "LARP_FRAME_GENERATION, LARP_FRAME_GENERATOR=dlss", |ui| {
                             ui.add_enabled_ui(a.dlss, |ui| {
                                 for (v, t) in [("off", "Desligada"), ("2x", "2x"), ("3x", "3x"), ("4x", "4x")] {
                                     chip(ui, &mut a.frame_gen, v.to_string(), t);
@@ -1546,26 +1549,26 @@ impl App {
                                 ui.label(RichText::new("Precisa do DLSS ligado.").color(SUAVE));
                             }
                         });
-                        grupo(m, "RAY TRACING", "LARP_RT", |ui| {
+                        grupo(&mut c[im], "RAY TRACING", "LARP_RT", |ui| {
                             chip(ui, &mut a.rt, true, "Ligado (hardware)");
                             chip(ui, &mut a.rt, false, "Desligado (mais fps)");
                         });
-                        grupo(m, "PAINEL DE DESEMPENHO", "LARP_PERF_OVERLAY, LARP_PERF_COMPACT, LARP_PANEL_CORNER", |ui| {
+                        grupo(&mut c[im], "PAINEL DE DESEMPENHO", "LARP_PERF_OVERLAY, LARP_PERF_COMPACT, LARP_PANEL_CORNER", |ui| {
                             chip(ui, &mut a.painel, true, "Compacto, canto superior direito");
                             chip(ui, &mut a.painel, false, "Desligado");
                         });
                     } else {
-                        e.label(RichText::new(format!("{} tem ajustes gráficos próprios: aqui só valem as opções de mouse e tela acordada.", port.nome)).color(SUAVE));
+                        c[ie].label(RichText::new(format!("{} tem ajustes gráficos próprios: aqui só valem as opções de mouse e tela acordada.", port.nome)).color(SUAVE));
                     }
 
-                    grupo(d, "MOUSE", "launcher: esconder_cursor_seg", |ui| {
+                    grupo(&mut c[id], "MOUSE", "launcher: esconder_cursor_seg", |ui| {
                         ui.checkbox(&mut a.esconder_mouse, "Esconder o mouse ao jogar com controle");
                     });
-                    grupo(d, "TELA", "launcher: SetThreadExecutionState", |ui| {
+                    grupo(&mut c[id], "TELA", "launcher: SetThreadExecutionState", |ui| {
                         ui.checkbox(&mut a.tela_acordada, "Manter a tela acordada enquanto joga");
                     });
                     if larp {
-                        grupo(d, "LDR MENU (CO-OP)", "LAUNCHERDORAFA_MODS, LAUNCHERDORAFA_MODMENU", |ui| {
+                        grupo(&mut c[id], "LDR MENU (CO-OP)", "LAUNCHERDORAFA_MODS, LAUNCHERDORAFA_MODMENU", |ui| {
                             ui.checkbox(&mut a.ldr_menu, "Abrir o jogo com o LDR Menu (F4 no jogo; aba Co-op)");
                         });
                     }
@@ -1634,11 +1637,11 @@ impl App {
             );
             ui.add_space(8.0);
             rolagem("coop").show(ui, |ui| {
-                ui.columns(2, |c| {
-                    let [e, d] = c else { return };
+                ui.columns(colunas(ui.available_width(), 2), |c| {
+                    let (ie, id) = if c.len() == 2 { (0, 1) } else { (0, 0) };
 
                     // 1) o mod
-                    grupo(e, "1. LDR MENU (O MOD DO CO-OP)", "fontes\\ldr-menu -> mods\\ldr-menu (RParagon/Launcher-do-rafa, GPL-3.0)", |ui| {
+                    grupo(&mut c[ie], "1. LDR MENU (O MOD DO CO-OP)", "fontes\\ldr-menu -> mods\\ldr-menu (RParagon/Launcher-do-rafa, GPL-3.0)", |ui| {
                         ui.vertical(|ui| {
                             match &pronto {
                                 Some(c) => ui.label(RichText::new(format!("Compilado do código-fonte (commit {}).", c.get(..9).unwrap_or(c))).color(SUCESSO)),
@@ -1675,7 +1678,7 @@ impl App {
                     });
 
                     // 2) a sala
-                    grupo(e, "2. SALA", "dados\\coop.json (nome e porta)", |ui| {
+                    grupo(&mut c[ie], "2. SALA", "dados\\coop.json (nome e porta)", |ui| {
                         ui.vertical(|ui| {
                             ui.horizontal_wrapped(|ui| {
                                 ui.label("Seu nome no jogo:");
@@ -1768,7 +1771,7 @@ impl App {
                     });
 
                     // 3) jogar remoto: o jogo roda num PC e e transmitido para o outro
-                    grupo(e, "3. JOGAR REMOTO (STREAMING)", "Sunshine no anfitrião, Moonlight no convidado (LizardByte e Moonlight, código aberto, via winget)", |ui| {
+                    grupo(&mut c[ie], "3. JOGAR REMOTO (STREAMING)", "Sunshine no anfitrião, Moonlight no convidado (LizardByte e Moonlight, código aberto, via winget)", |ui| {
                         ui.vertical(|ui| {
                             let ocupado = self.remoto_rodando.load(Ordering::SeqCst);
                             ui.label(RichText::new("O jogo roda no PC do anfitrião e aparece na tela do convidado: o convidado não baixa o jogo, só o launcher. Uma pessoa joga por vez.").color(SUAVE));
@@ -1826,7 +1829,7 @@ impl App {
                     });
 
                     // tutorial, ligacao e privacidade
-                    grupo(d, "COMO JOGAR", "", |ui| {
+                    grupo(&mut c[id], "COMO JOGAR", "", |ui| {
                         ui.vertical(|ui| {
                             for l in [
                                 "1. Compile o LDR Menu (uma vez) e ligue-o no port. Os amigos fazem o mesmo no launcher deles.",
@@ -1840,7 +1843,7 @@ impl App {
                             }
                         });
                     });
-                    grupo(d, "LIGAÇÃO ENTRE OS PCS", "", |ui| {
+                    grupo(&mut c[id], "LIGAÇÃO ENTRE OS PCS", "", |ui| {
                         ui.vertical(|ui| {
                             ui.label("Sem servidor: os amigos falam direto com o PC do anfitrião (UDP, cifrado com a chave do convite).");
                             ui.label("• Mais fácil: todos na mesma VPN (ZeroTier, Radmin VPN ou Tailscale). O convite já leva o IP da VPN.");
@@ -1854,7 +1857,7 @@ impl App {
                         .stroke(Stroke::new(1.0, OURO))
                         .corner_radius(12)
                         .inner_margin(egui::Margin::symmetric(16, 12))
-                        .show(d, |ui| {
+                        .show(&mut c[id], |ui| {
                             ui.set_width(ui.available_width());
                             rotulo(ui, "PRIVACIDADE");
                             ui.label("O anfitrião e os amigos veem o IP um do outro (o convite leva os IPs do anfitrião). Mande o convite só para quem você conhece; quem tem o convite entra na sala enquanto ela estiver aberta.");
@@ -2094,23 +2097,52 @@ fn grupo(ui: &mut egui::Ui, titulo: &str, var: &str, f: impl FnOnce(&mut egui::U
     egui::Frame::new().fill(branco(0x0A)).stroke(Stroke::new(1.0, borda())).corner_radius(12).inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         rotulo(ui, titulo);
-        ui.horizontal_wrapped(f);
+        largura_chips(ui);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(ESPACO_CHIP, ESPACO_CHIP);
+            f(ui)
+        });
         ui.label(RichText::new("ⓘ Detalhes").size(11.0).color(CINZA)).on_hover_text(var);
     });
     ui.add_space(10.0);
 }
 
-/// Pilula compartilhada pela navegacao, filtros e configuracoes.
-fn chip<T: PartialEq + Clone>(ui: &mut egui::Ui, atual: &mut T, valor: T, texto: &str) {
-    let sel = *atual == valor;
+fn id_chip() -> egui::Id {
+    egui::Id::NULL.with("largura_chip")
+}
+
+const ALTURA_CHIP: f32 = 36.0;
+const ESPACO_CHIP: f32 = 8.0;
+const CHIP_MIN: f32 = 170.0;
+
+/// Largura igual para as pilulas de um bloco: quantas cabem por linha (1 a 4) na largura atual.
+fn largura_chips(ui: &mut egui::Ui) {
+    let w = ui.available_width().max(1.0);
+    let n = ((w + ESPACO_CHIP) / (CHIP_MIN + ESPACO_CHIP)).floor().clamp(1.0, 4.0);
+    let cw = ((w - ESPACO_CHIP * (n - 1.0)) / n).floor() - 1.0;
+    ui.data_mut(|d| d.insert_temp(id_chip(), cw));
+}
+
+/// Pilula compartilhada pela navegacao, filtros e configuracoes: todas do mesmo tamanho no bloco.
+fn chip_sel(ui: &mut egui::Ui, sel: bool, texto: &str) -> bool {
+    let cw = ui.data(|d| d.get_temp::<f32>(id_chip())).unwrap_or(CHIP_MIN);
     let b = egui::Button::new(RichText::new(texto).size(14.0).color(if sel { Color32::WHITE } else { TEXTO }))
         .fill(if sel { ACENTO_FUNDO } else { branco(0x10) })
         .stroke(Stroke::new(1.0, if sel { DESTAQUE } else { borda() }))
-        .min_size(vec2(0.0, 32.0))
-        .corner_radius(16);
-    if ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        .truncate()
+        .corner_radius(10);
+    ui.add_sized(vec2(cw, ALTURA_CHIP), b).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(texto).clicked()
+}
+
+fn chip<T: PartialEq + Clone>(ui: &mut egui::Ui, atual: &mut T, valor: T, texto: &str) {
+    if chip_sel(ui, *atual == valor, texto) {
         *atual = valor;
     }
+}
+
+/// Colunas conforme a largura da janela (no maximo `max`).
+fn colunas(w: f32, max: usize) -> usize {
+    (if w >= 1100.0 { 3 } else if w >= 720.0 { 2 } else { 1 }).min(max)
 }
 
 fn tabela(ui: &mut egui::Ui, id: &str, cab: &[&str], linhas: Vec<Vec<String>>, larga: usize) {
