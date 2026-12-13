@@ -237,6 +237,12 @@ fn detectar_perfil() -> PerfilPc {
     melhor.1
 }
 
+/// Leitura única para a interface; em PCs híbridos é uma estimativa, não a GPU ativa do jogo.
+pub fn gpu_detectada() -> crate::validacao::Gpu {
+    adaptadores().into_iter().max_by_key(|(_, m)| m.unwrap_or(0))
+        .map(|(nome, vram_mb)| crate::validacao::Gpu { nome, vram_mb }).unwrap_or_default()
+}
+
 /// Fabricante da placa com mais VRAM, no nome que o PortWatch usa ("NVIDIA", "AMD", "Intel").
 pub fn fabricante_gpu() -> Option<&'static str> {
     let l: Vec<_> = adaptadores().into_iter().filter_map(|(n, m)| fabricante_do_nome(&n).map(|f| (f, m.unwrap_or(0)))).collect();
@@ -416,6 +422,11 @@ pub fn gravar_ajustes(raiz: &Raiz, id: &str, a: &Ajustes) -> Result<(), String> 
     use toml_edit::{DocumentMut, Item, Table, value};
     let arq = raiz.config();
     let txt = fs::read_to_string(&arq).map_err(|e| format!("{}: {e}", arq.display()))?;
+    let cfg: Config = toml::from_str(&txt).map_err(|_| "Configuração inválida; ajustes não foram salvos.")?;
+    let port = cfg.port(id).ok_or("Port não encontrado na configuração.")?;
+    let conflitos: Vec<_> = crate::validacao::verificar(a, port.usa_larp(), &Default::default(), true)
+        .into_iter().filter(|v| v.impede).map(|v| v.mensagem).collect();
+    if !conflitos.is_empty() { return Err(conflitos.join(" ")); }
     let mut doc: DocumentMut = txt.parse().map_err(|e| format!("{}: {e}", arq.display()))?;
     let ports = doc.get_mut("port").and_then(Item::as_array_of_tables_mut).ok_or("launcher.toml sem [[port]]")?;
     let t = ports.iter_mut().find(|t| t.get("id").and_then(|v| v.as_str()) == Some(id)).ok_or(format!("port {id} nao esta no launcher.toml"))?;
@@ -886,12 +897,17 @@ mod testes {
         a.controle = "xbox".into();
         a.fps = 144;
         a.dlss = false;
+        a.frame_gen = "off".into();
         a.tela = "windowed".into();
         super::gravar_ajustes(&r, "larp", &a).unwrap();
         let txt = std::fs::read_to_string(d.join(r"config\launcher.toml")).unwrap();
         assert!(txt.contains("# Configuracao do launcher Runtime Xbox."), "comentarios mantidos");
         let cfg = super::carregar(&r).unwrap();
         assert_eq!(cfg.port("larp").unwrap().ajustes.as_ref(), Some(&a));
+        let mut invalido = a.clone();
+        invalido.frame_gen = "2x".into();
+        assert!(super::gravar_ajustes(&r, "larp", &invalido).is_err());
+        assert_eq!(std::fs::read_to_string(r.config()).unwrap(), txt, "falha não altera o arquivo");
         assert!(cfg.port("larp-amd").unwrap().ajustes.is_none());
         let v: std::collections::BTreeMap<_, _> = a.variaveis().into_iter().collect();
         assert_eq!(v["LARP_PROMPTS"], "xbox");

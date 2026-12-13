@@ -12,6 +12,11 @@ mod fps;
 mod jogar;
 mod ldr;
 mod ports;
+mod privacidade;
+mod validacao;
+mod diagnostico;
+mod controle;
+mod sistema;
 mod remoto;
 mod runtime;
 mod ui;
@@ -60,7 +65,13 @@ fn ferramentas(cfg: &Config, raiz: &Raiz, p: &Compartilhado, simular: bool) -> O
 
 /// Algum jogo de algum port aberto?
 pub fn jogo_aberto_algum(cfg: &Config) -> bool {
-    cfg.ativos().any(ports::jogo_aberto)
+    let processos = util::rodar(util::cmd("tasklist.exe").args(["/fo", "csv", "/nh"]));
+    // Falha de consulta bloqueia alterações. Inclui ports desativados e os executáveis conhecidos.
+    if !processos.ok { return true; }
+    let texto = processos.texto.to_ascii_lowercase();
+    ["vodka.exe", "larp.exe", "game_scarlett_master.exe"].into_iter()
+        .chain(cfg.ports.iter().flat_map(|p| p.processos.iter().map(String::as_str)))
+        .any(|nome| texto.contains(&format!("\"{}\"", nome.to_ascii_lowercase())))
 }
 
 pub fn texto_checagem(c: &ports::Checagem) -> String {
@@ -261,6 +272,10 @@ fn main() {
             Err(e) => log(format!("atalhos: {e}")),
         },
         "--jogar" => {
+            if !privacidade::Preferencias::carregar(&raiz).aceita() {
+                ui::abrir(cfg, raiz, p);
+                return;
+            }
             // sem ID: o port principal (e o que o Sunshine abre no Jogar remoto)
             let id = args.get(1).cloned().unwrap_or_else(|| cfg.principal().map(|p| p.id.clone()).unwrap_or(cfg.port_padrao.clone()));
             let Some(port) = cfg.port(&id) else {

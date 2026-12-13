@@ -19,7 +19,7 @@ pub fn jogar(cfg: &Config, port: &Port, raiz: &Raiz, presentmon: Option<&Path>) 
     if !exe.is_file() {
         return Err(format!("{} ainda nao instalado (verifique as atualizacoes)", port.nome));
     }
-    if crate::ports::jogo_aberto(port) {
+    if crate::jogo_aberto_algum(cfg) {
         return Err("o jogo ja esta aberto".into());
     }
     // Frame gen ligado sem o Streamline: busca antes de abrir (uma vez; depois copia do cache).
