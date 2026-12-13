@@ -1036,11 +1036,12 @@ mod testes {
         assert!(esperar(5, || anf.ver().jogadores.iter().all(|j| j.jogo)));
         // um amigo sai: o anfitriao e o outro amigo ficam sabendo
         drop(c2);
-        assert!(esperar(5, || anf.ver().jogadores.len() == 2 && c1.ver().jogadores.len() == 2));
+        // saida percebida por tempo sem sinal: folga para o CI lento
+        assert!(esperar(15, || anf.ver().jogadores.len() == 2 && c1.ver().jogadores.len() == 2));
         assert!(!jogos[1].amigo(l2).0);
         // o anfitriao fecha: o convidado fica fora da sala no jogo
         drop(anf);
-        assert!(esperar(5, || jogos[1].sala() == 0));
+        assert!(esperar(15, || jogos[1].sala() == 0));
         drop(c1);
     }
 

@@ -1,5 +1,5 @@
 //! Arquivos de runtime que nao estao no codigo dos ports (vem do fabricante):
-//! Agility SDK (Microsoft, NuGet), DLSS (NVIDIA/DLSS), FSR (GPUOpen FidelityFX SDK) e XeSS (intel/xess).
+//! Agility SDK (Microsoft, NuGet), DLSS (NVIDIA/DLSS), Streamline (NVIDIA-RTX/Streamline), FSR (GPUOpen FidelityFX SDK) e XeSS (intel/xess).
 //! Reaproveita o que ja existe em outro bin do launcher; senao baixa da fonte oficial e confere a assinatura.
 use crate::config::{Config, Port, Raiz};
 use crate::util::{self, log};
@@ -39,6 +39,15 @@ const PACOTES: &[Pacote] = &[
         arquivos: &["nvngx_dlss.dll", "nvngx_dlssg.dll"],
         assinante: "NVIDIA",
         origem: Origem::Arquivos("https://github.com/NVIDIA/DLSS/raw/main/lib/Windows_x86_64/rel/"),
+    },
+    // Streamline (frame gen por DLSS): o port procura bin\streamline. Os modelos nvngx_* entram
+    // depois, copiados de bin\dlss (o NGX so os acha na pasta do Streamline quando ele esta ativo).
+    Pacote {
+        id: "streamline",
+        pasta: "streamline",
+        arquivos: &["sl.interposer.dll", "sl.common.dll", "sl.dlss.dll", "sl.dlss_g.dll", "sl.reflex.dll", "sl.pcl.dll"],
+        assinante: "NVIDIA",
+        origem: Origem::Zip("https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip"),
     },
     Pacote {
         id: "fsr",
@@ -108,7 +117,7 @@ pub fn extrair_zip(zip: &Path, destino: &Path, filtro: impl Fn(&str) -> bool) ->
 pub fn garantir(cfg: &Config, port: &Port, raiz: &Raiz, simular: bool) -> Vec<String> {
     let mut avisos = Vec::new();
     let bin = port.bin(raiz);
-    for id in &port.runtimes {
+    for id in &ids_do_port(port) {
         let Some(pc) = PACOTES.iter().find(|p| p.id == id) else {
             avisos.push(format!("runtime desconhecido: {id}"));
             continue;
@@ -157,10 +166,50 @@ pub fn garantir(cfg: &Config, port: &Port, raiz: &Raiz, simular: bool) -> Vec<St
             Err(e) => avisos.push(format!("{}: {e}", pc.id)),
         }
     }
+    if !simular {
+        modelos_no_streamline(&bin);
+    }
     for a in &avisos {
         log(format!("{}: aviso de runtime: {a}", port.id));
     }
     avisos
+}
+
+/// Os runtimes do launcher.toml e, com frame gen ligado num port larp, o Streamline.
+fn ids_do_port(port: &Port) -> Vec<String> {
+    let mut ids = port.runtimes.clone();
+    if precisa_streamline(port) && !ids.iter().any(|i| i == "streamline") {
+        ids.push("streamline".into());
+    }
+    ids
+}
+
+/// Frame gen por DLSS so funciona com o Streamline ao lado do port.
+pub fn precisa_streamline(port: &Port) -> bool {
+    let a = port.ajustes_efetivos();
+    port.usa_larp() && a.dlss && matches!(a.frame_gen.as_str(), "2x" | "3x" | "4x")
+}
+
+/// Ja tem o Streamline em bin\streamline?
+pub fn tem_streamline(port: &Port, raiz: &Raiz) -> bool {
+    port.bin(raiz).join(r"streamline\sl.interposer.dll").is_file()
+}
+
+/// Copia (ou atualiza) os modelos do DLSS de bin\dlss para bin\streamline.
+fn modelos_no_streamline(bin: &Path) {
+    let sl = bin.join("streamline");
+    if !sl.join("sl.interposer.dll").is_file() {
+        return;
+    }
+    for a in ["nvngx_dlss.dll", "nvngx_dlssg.dll"] {
+        let (de, para) = (bin.join("dlss").join(a), sl.join(a));
+        let tam = |p: &Path| fs::metadata(p).map(|m| m.len()).ok();
+        if tam(&de).is_some() && tam(&de) != tam(&para) {
+            if let Err(e) = fs::copy(&de, &para) {
+                log(format!("streamline: {a}: {e}"));
+            }
+        }
+    }
 }
 
 /// Baixa para dados\runtime\<id> (uma vez) e confere a assinatura de cada dll.
@@ -180,7 +229,7 @@ fn buscar_oficial(pc: &Pacote, raiz: &Raiz) -> Result<PathBuf, String> {
             let achados = extrair_zip(&z, &tmp.join("x"), |n| {
                 let n = n.replace('\\', "/").to_ascii_lowercase();
                 let arq = n.rsplit('/').next().unwrap_or("").to_string();
-                nomes.contains(&arq) && !n.contains("/arm64") && !n.contains("/win32") && !n.contains("/x86/")
+                nomes.contains(&arq) && !n.contains("/arm64") && !n.contains("/win32") && !n.contains("/x86/") && !n.contains("/development/")
             })?;
             fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             for a in pc.arquivos {

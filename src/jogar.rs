@@ -22,6 +22,14 @@ pub fn jogar(cfg: &Config, port: &Port, raiz: &Raiz, presentmon: Option<&Path>) 
     if crate::ports::jogo_aberto(port) {
         return Err("o jogo ja esta aberto".into());
     }
+    // Frame gen ligado sem o Streamline: busca antes de abrir (uma vez; depois copia do cache).
+    if crate::runtime::precisa_streamline(port) && !crate::runtime::tem_streamline(port, raiz) {
+        log("frame gen ligado e sem o Streamline: preparando (NVIDIA, assinatura conferida)...");
+        crate::runtime::garantir(cfg, port, raiz, false);
+        if !crate::runtime::tem_streamline(port, raiz) {
+            log("Streamline indisponivel: o jogo abre sem frame gen");
+        }
+    }
     let dados = port.pasta_dados(raiz);
     let _ = fs::create_dir_all(&dados);
     if let Some(s) = &port.saves {
