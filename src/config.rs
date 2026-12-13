@@ -268,8 +268,9 @@ impl Ajustes {
         self.frame_gen = "2x".into();
         self.rt = perfil != PerfilPc::Henrik;
         self.precarregar = true;
-        self.threads_precarga = if perfil == PerfilPc::Henrik { 4 } else { 8 };
-        self.blobs_memoria_mb = if perfil == PerfilPc::Henrik { 256 } else { 1024 };
+        // os dois PCs tem 32 GB de RAM; R5 5500 (12 threads) e Xeon (28) aguentam 8 na precarga
+        self.threads_precarga = 8;
+        self.blobs_memoria_mb = 1024;
     }
 
     /// Chamar depois de uma edicao manual, nunca depois do seletor de presets.
@@ -722,7 +723,7 @@ mod testes {
     fn presets_e_personalizacao() {
         let mut a = Ajustes { controle: "xbox".into(), ldr_menu: true, ..Ajustes::default() };
         for (perfil, console, resolucao, escala, fps, threads, memoria) in
-            [(PerfilPc::Rian, "series-x", "1440p", "quality", 100, 8, 1024), (PerfilPc::Henrik, "series-s", "1080p", "performance", 60, 4, 256)]
+            [(PerfilPc::Rian, "series-x", "1440p", "quality", 100, 8, 1024), (PerfilPc::Henrik, "series-s", "1080p", "performance", 60, 8, 1024)]
         {
             a.aplicar_perfil(perfil);
             assert_eq!(
