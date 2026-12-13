@@ -229,7 +229,7 @@ fn detectar_perfil() -> PerfilPc {
 }
 
 impl Ajustes {
-    /// Perfil do Rian: 1440p, DLSS equilibrado, sem geracao de quadros.
+    /// Perfil do Rian: 1440p, DLSS qualidade, frame gen 2x e ray tracing.
     pub fn padrao_rian() -> Self {
         Ajustes {
             perfil_pc: PerfilPc::Rian,
@@ -242,8 +242,8 @@ impl Ajustes {
             resolucao: "1440p".into(),
             fps: 100,
             dlss: true,
-            escala: "balanced".into(),
-            frame_gen: "off".into(),
+            escala: "quality".into(),
+            frame_gen: "2x".into(),
             rt: true,
             painel: true,
             esconder_mouse: true,
@@ -263,8 +263,10 @@ impl Ajustes {
         self.resolucao = if perfil == PerfilPc::Henrik { "1080p" } else if self.resolucao == "4k" { "4k" } else { "1440p" }.into();
         self.fps = if perfil == PerfilPc::Henrik { 60 } else { 100 };
         self.dlss = true;
-        self.escala = if perfil == PerfilPc::Henrik { "performance" } else { "balanced" }.into();
-        self.frame_gen = "off".into();
+        self.escala = if perfil == PerfilPc::Henrik { "performance" } else { "quality" }.into();
+        // frame gen 2x nos dois; ray tracing so no PC do Rian (a 3050 nao aguenta)
+        self.frame_gen = "2x".into();
+        self.rt = perfil != PerfilPc::Henrik;
         self.precarregar = true;
         self.threads_precarga = if perfil == PerfilPc::Henrik { 4 } else { 8 };
         self.blobs_memoria_mb = if perfil == PerfilPc::Henrik { 256 } else { 1024 };
@@ -526,6 +528,16 @@ fn inicializar_perfis_com(raiz: &Raiz, cfg: &mut Config, detectar: impl FnOnce()
             ports.iter().any(|p| p.get("id").and_then(|v| v.as_str()) == Some(&port.id) && p.get("ajustes").and_then(|a| a.get("perfil_pc")).is_some())
         });
         if ja_gravado {
+            // Com perfil Rian/Henrik escolhido, os valores do perfil acompanham o launcher
+            // (uma edicao manual vira Personalizado e deixa de ser tocada).
+            if let Some(mut a) = port.ajustes.clone().filter(|a| a.perfil_pc != PerfilPc::Personalizado) {
+                let antes = a.clone();
+                a.aplicar_perfil(a.perfil_pc);
+                if a != antes {
+                    gravar_ajustes(raiz, &port.id, &a)?;
+                    port.ajustes = Some(a);
+                }
+            }
             continue;
         }
         let mut a = port.ajustes_efetivos();
@@ -710,7 +722,7 @@ mod testes {
     fn presets_e_personalizacao() {
         let mut a = Ajustes { controle: "xbox".into(), ldr_menu: true, ..Ajustes::default() };
         for (perfil, console, resolucao, escala, fps, threads, memoria) in
-            [(PerfilPc::Rian, "series-x", "1440p", "balanced", 100, 8, 1024), (PerfilPc::Henrik, "series-s", "1080p", "performance", 60, 4, 256)]
+            [(PerfilPc::Rian, "series-x", "1440p", "quality", 100, 8, 1024), (PerfilPc::Henrik, "series-s", "1080p", "performance", 60, 4, 256)]
         {
             a.aplicar_perfil(perfil);
             assert_eq!(
@@ -718,7 +730,8 @@ mod testes {
                 (console, resolucao, escala, fps, threads, memoria)
             );
             assert!(a.precarregar && a.dlss && a.ldr_menu);
-            assert_eq!(a.frame_gen, "off");
+            assert_eq!(a.frame_gen, "2x");
+            assert_eq!(a.rt, perfil == PerfilPc::Rian);
             assert_eq!(a.controle, "xbox");
             let v: BTreeMap<_, _> = a.variaveis().into_iter().collect();
             assert_eq!(v["LARP_PIPELINE_BLOBS_MEMORY_MB"], memoria.to_string());
