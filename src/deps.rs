@@ -349,7 +349,7 @@ fn winget_txt(id: &str, over: Option<&str>) -> String {
 }
 
 /// O winget pede o UAC sozinho quando o instalador e da maquina toda.
-fn winget_instalar(id: &str, over: Option<&str>) -> Result<(), String> {
+pub fn winget_instalar(id: &str, over: Option<&str>) -> Result<(), String> {
     log(format!("instalando {id} pelo winget (pode pedir UAC)..."));
     let (ok, ult) = util::rodar_longo(
         cmd("winget.exe").args(winget_args(id, over)),

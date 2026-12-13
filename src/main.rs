@@ -12,6 +12,7 @@ mod fps;
 mod jogar;
 mod ldr;
 mod ports;
+mod remoto;
 mod runtime;
 mod ui;
 mod util;
@@ -204,7 +205,7 @@ RuntimeXbox.exe --verificar     confere dependencias e atualiza launcher e todos
 RuntimeXbox.exe --simular       mostra o que faria num Windows novo, sem instalar nem compilar
                                 (RXL_FINGIR_AUSENTE=git,rustup,vs,sdk,dxc,presentmon,winget,toolchain finge que falta)
 RuntimeXbox.exe --recompilar ID compila e instala o port mesmo em dia
-RuntimeXbox.exe --jogar [ID]    abre o jogo direto
+RuntimeXbox.exe --jogar [ID]    abre o jogo direto (sem ID: o port principal)
 RuntimeXbox.exe --atalhos       cria os atalhos na area de trabalho e no menu Iniciar
 RuntimeXbox.exe --token         le o token do GitHub da entrada padrao e guarda no Cofre do Windows";
 
@@ -260,7 +261,8 @@ fn main() {
             Err(e) => log(format!("atalhos: {e}")),
         },
         "--jogar" => {
-            let id = args.get(1).cloned().unwrap_or(cfg.port_padrao.clone());
+            // sem ID: o port principal (e o que o Sunshine abre no Jogar remoto)
+            let id = args.get(1).cloned().unwrap_or_else(|| cfg.principal().map(|p| p.id.clone()).unwrap_or(cfg.port_padrao.clone()));
             let Some(port) = cfg.port(&id) else {
                 log(format!("port {id} nao esta na lista"));
                 std::process::exit(2);

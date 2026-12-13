@@ -90,6 +90,11 @@ struct App {
     coop_msg: (String, bool),
     ldr_rodando: Arc<std::sync::atomic::AtomicBool>,
     ldr_msg: Arc<Mutex<Option<(String, bool)>>>,
+    /// aba Co-op, Jogar remoto: endereco do anfitriao, PIN do pareamento e a instalacao em andamento
+    remoto_host: String,
+    remoto_pin: String,
+    remoto_rodando: Arc<std::sync::atomic::AtomicBool>,
+    remoto_msg: Arc<Mutex<(String, bool)>>,
     /// jogo aberto? conferido a cada 2 s numa thread (tasklist e lento demais para cada quadro)
     jogo_aberto: Arc<std::sync::atomic::AtomicBool>,
     /// aba Ports: catalogo do PortWatch, filtros e o campo Incluir
@@ -163,6 +168,7 @@ pub fn abrir(cfg: Config, raiz: Raiz, p: Compartilhado) {
         g.janela = true;
     }
     let historico = fps::historico(&raiz);
+    let remoto_host = cfg.remoto_host.clone();
     let app = App {
         cfg,
         raiz,
@@ -200,6 +206,10 @@ pub fn abrir(cfg: Config, raiz: Raiz, p: Compartilhado) {
         coop_msg: (String::new(), false),
         ldr_rodando: Arc::default(),
         ldr_msg: Arc::default(),
+        remoto_host,
+        remoto_pin: String::new(),
+        remoto_rodando: Arc::default(),
+        remoto_msg: Arc::default(),
         jogo_aberto,
         cat: Arc::default(),
         cat_pedido: false,
@@ -1585,7 +1595,7 @@ impl App {
             self.coop_msg = m;
         }
         let status = self.sala.as_ref().map(|s| s.ver());
-        if self.sala.is_some() || self.ldr_rodando.load(Ordering::SeqCst) {
+        if self.sala.is_some() || self.ldr_rodando.load(Ordering::SeqCst) || self.remoto_rodando.load(Ordering::SeqCst) {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
         }
         let aberto = jogando.is_some() || self.jogo_aberto.load(std::sync::atomic::Ordering::Relaxed);
@@ -1734,6 +1744,64 @@ impl App {
                         });
                     });
 
+                    // 3) jogar remoto: o jogo roda num PC e e transmitido para o outro
+                    grupo(e, "3. JOGAR REMOTO (STREAMING)", "Sunshine no anfitrião, Moonlight no convidado (LizardByte e Moonlight, código aberto, via winget)", |ui| {
+                        ui.vertical(|ui| {
+                            let ocupado = self.remoto_rodando.load(Ordering::SeqCst);
+                            ui.label(RichText::new("O jogo roda no PC do anfitrião e aparece na tela do convidado: o convidado não baixa o jogo, só o launcher. Uma pessoa joga por vez.").color(SUAVE));
+                            ui.add_space(4.0);
+                            ui.label(RichText::new("Neste PC é o anfitrião (tem o jogo)").strong());
+                            ui.horizontal_wrapped(|ui| {
+                                if botao(ui, "Preparar este PC para receber", !ocupado) {
+                                    self.remoto_tarefa("Instalando e configurando o Sunshine (aceite o pedido do Windows)...", crate::remoto::preparar_anfitriao);
+                                }
+                                if botao(ui, "Abrir painel do Sunshine", crate::remoto::sunshine().is_some()) {
+                                    abrir_url(crate::remoto::PAINEL);
+                                }
+                            });
+                            ui.add_space(6.0);
+                            ui.label(RichText::new("Neste PC é o convidado (joga no PC do outro)").strong());
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label("Endereço do anfitrião:");
+                                let r = ui.add(egui::TextEdit::singleline(&mut self.remoto_host).desired_width(170.0).hint_text("IP ou nome (Tailscale)"));
+                                if r.lost_focus() && self.remoto_host.trim() != self.cfg.remoto_host {
+                                    let h = self.remoto_host.trim().to_string();
+                                    if h.chars().all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c)) {
+                                        if crate::config::gravar_opcao(&self.raiz, "remoto_host", &format!("\"{h}\"")).is_ok() {
+                                            self.cfg.remoto_host = h;
+                                        }
+                                    }
+                                }
+                            });
+                            let tem_ml = crate::remoto::moonlight().is_some();
+                            let host = self.remoto_host.trim().to_string();
+                            ui.horizontal_wrapped(|ui| {
+                                if botao(ui, if tem_ml { "Moonlight instalado" } else { "Instalar o Moonlight" }, !ocupado && !tem_ml) {
+                                    self.remoto_tarefa("Instalando o Moonlight...", crate::remoto::preparar_convidado);
+                                }
+                                if botao(ui, "Parear", tem_ml && !host.is_empty()) {
+                                    let pin = crate::remoto::novo_pin();
+                                    *self.remoto_msg.lock().unwrap() = match crate::remoto::parear(&host, &pin) {
+                                        Ok(()) => (format!("PIN {pin}: no PC anfitrião, abra o painel do Sunshine > PIN e digite {pin}. Só uma vez por PC."), false),
+                                        Err(e) => (e, true),
+                                    };
+                                    self.remoto_pin = pin;
+                                }
+                            });
+                            if botao_principal(ui, "Jogar no PC do anfitrião", tem_ml && !host.is_empty()).clicked() {
+                                *self.remoto_msg.lock().unwrap() = match crate::remoto::jogar(&host) {
+                                    Ok(()) => ("Abrindo a transmissão. O jogo abre sozinho no PC anfitrião (port principal).".into(), false),
+                                    Err(e) => (e, true),
+                                };
+                            }
+                            ui.label(RichText::new("Fora de casa: os dois PCs no Tailscale e o endereço 100.x do anfitrião. Precisa de uns 20 Mbps de upload no anfitrião.").size(12.0).color(SUAVE));
+                            let (m, erro) = self.remoto_msg.lock().unwrap().clone();
+                            if !m.is_empty() {
+                                ui.label(RichText::new(m).color(if erro { ERRO } else { SUCESSO }));
+                            }
+                        });
+                    });
+
                     // tutorial, ligacao e privacidade
                     grupo(d, "COMO JOGAR", "", |ui| {
                         ui.vertical(|ui| {
@@ -1770,6 +1838,24 @@ impl App {
                         });
                 });
             });
+        });
+    }
+
+    /// roda uma etapa do Jogar remoto (instalacao via winget) fora da tela
+    fn remoto_tarefa(&mut self, aviso: &str, f: fn() -> Result<String, String>) {
+        use std::sync::atomic::Ordering;
+        if self.remoto_rodando.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        *self.remoto_msg.lock().unwrap() = (aviso.into(), false);
+        let (rodando, msg) = (self.remoto_rodando.clone(), self.remoto_msg.clone());
+        std::thread::spawn(move || {
+            let r = f();
+            *msg.lock().unwrap() = match r {
+                Ok(m) => (m, false),
+                Err(e) => (e, true),
+            };
+            rodando.store(false, Ordering::SeqCst);
         });
     }
 

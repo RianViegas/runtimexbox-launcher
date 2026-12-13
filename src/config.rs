@@ -22,6 +22,9 @@ pub struct Config {
     pub esconder_cursor_seg: u64,
     #[serde(default = "sim")]
     pub medir_fps: bool,
+    /// Jogar remoto: IP ou nome do PC anfitriao (o que roda o jogo e o Sunshine).
+    #[serde(default)]
+    pub remoto_host: String,
     pub launcher: LauncherCfg,
     #[serde(rename = "port", default)]
     pub ports: Vec<Port>,
