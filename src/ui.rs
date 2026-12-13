@@ -1507,15 +1507,21 @@ impl App {
                             }
                         });
                         grupo(m, "DLSS (ESCALA DE RENDER)", "LARP_UPSCALER, LARP_UPSCALER_SCALE", |ui| {
+                            // resolucao interna de cada escala, a partir da saida escolhida (Series S sai sempre em 1080p)
+                            let saida = crate::config::tamanho_saida(if a.console == "series-s" { "1080p" } else { &a.resolucao }).to_string();
+                            let (sw, sh) = saida.split_once('x').and_then(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))).unwrap_or((0.0, 0.0));
                             chip(ui, &mut a.dlss, false, "Desligado");
                             for (v, t) in [("quality", "Qualidade (0.67)"), ("balanced", "Equilibrado (0.58)"), ("performance", "Desempenho (0.5)")] {
                                 let sel = a.dlss && a.escala == v;
+                                let k: f32 = crate::config::escala_numero(v).parse().unwrap_or(1.0);
+                                let t = if sw > 0.0 { format!("{t} · {}x{}", (sw * k).round(), (sh * k).round()) } else { t.to_string() };
                                 let b = egui::Button::selectable(sel, t).min_size(vec2(48.0, 30.0)).corner_radius(8);
                                 if ui.add(b).clicked() {
                                     a.dlss = true;
                                     a.escala = v.to_string();
                                 }
                             }
+                            ui.label(RichText::new(format!("Resolução interna; o DLSS sobe para a saída {saida}.")).size(12.0).color(SUAVE));
                         });
                         grupo(m, "GERAÇÃO DE QUADROS (FRAME GEN)", "LARP_FRAME_GENERATION, LARP_FRAME_GENERATOR=dlss", |ui| {
                             ui.add_enabled_ui(a.dlss, |ui| {
