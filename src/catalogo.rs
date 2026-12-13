@@ -194,6 +194,35 @@ pub fn carregar(raiz: &Raiz) -> Result<Catalogo, String> {
     }
 }
 
+/// Top 1 do PortWatch para a GPU (maior fps medio nela, so ports em teste e com 10 relatos ou mais).
+pub fn top1<'a>(c: &'a Catalogo, gpu: &str) -> Option<&'a Item> {
+    c.itens
+        .iter()
+        .filter(|i| i.status != "retired" && i.por_gpu.iter().any(|(g, n, f)| g.eq_ignore_ascii_case(gpu) && *n >= 10 && f.is_some()))
+        .max_by(|a, b| a.fps_gpu(gpu).partial_cmp(&b.fps_gpu(gpu)).unwrap_or(std::cmp::Ordering::Equal))
+}
+
+/// O principal acompanha o top 1 da GPU deste PC, quando ele ja esta no launcher e ativo.
+/// Devolve o aviso para a tela (None se nada mudou).
+pub fn seguir_top1(raiz: &Raiz, cfg: &Config) -> Option<String> {
+    let gpu = crate::config::fabricante_gpu()?;
+    let c = carregar(raiz).ok()?;
+    let top = top1(&c, gpu)?;
+    let fps = top.fps_gpu(gpu).unwrap_or(0.0);
+    match no_launcher(cfg, &top.repo) {
+        Some(p) if !p.ativo => Some(format!("Top 1 {gpu} no PortWatch: {} ({fps:.1} fps), desativado no launcher.", top.nome)),
+        Some(p) if cfg.principal().is_some_and(|x| x.id == p.id) => None,
+        Some(p) => match crate::config::gravar_principal(raiz, &p.id) {
+            Ok(()) => {
+                crate::util::log(format!("principal agora e {} (top 1 {gpu} no PortWatch, {fps:.1} fps)", p.id));
+                Some(format!("Port principal trocado para {}: é o top 1 {gpu} no PortWatch ({fps:.1} fps).", p.nome))
+            }
+            Err(e) => Some(format!("Não troquei o principal para {}: {e}", p.nome)),
+        },
+        None => Some(format!("Top 1 {gpu} no PortWatch: {} ({fps:.1} fps), ainda fora do launcher (aba Ports > Incluir).", top.nome)),
+    }
+}
+
 /// "dono/repo" a partir do que o usuario colar: URL do GitHub (com ou sem .git, /tree/...),
 /// git@github.com:dono/repo.git ou dono/repo. Outros hosts: devolve a URL inteira.
 pub fn normalizar_repo(s: &str) -> Result<String, String> {
@@ -470,6 +499,8 @@ mod testes {
         assert_eq!(v.gpu_principal(), Some("NVIDIA"));
         let r = &c.itens[1];
         assert!(r.rt && r.tem_gpu("AMD"));
+        assert_eq!(top1(&c, "NVIDIA").map(|x| x.id.as_str()), Some("vodka"));
+        assert!(top1(&c, "AMD").is_none(), "3 relatos nao bastam para ser top 1");
         assert_eq!(r.etapas[1], 0.5);
         assert_eq!(r.fps_gpu("AMD"), Some(4.1));
     }

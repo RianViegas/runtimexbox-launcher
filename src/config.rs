@@ -171,10 +171,11 @@ pub fn perfil_da_gpu(nome: &str, vram_mb: Option<u64>) -> PerfilPc {
 }
 
 /// Registro local, somente leitura. QWORD evita o estouro de AdapterRAM acima de 4 GB.
-fn detectar_perfil() -> PerfilPc {
+/// Placas de video registradas no Windows: (nome, VRAM em MB).
+fn adaptadores() -> Vec<(String, Option<u64>)> {
     use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_QWORD, RRF_RT_REG_SZ, RegGetValueW};
     let largo = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<_>>();
-    let mut melhor = (0u64, PerfilPc::Personalizado);
+    let mut v = Vec::new();
     for i in 0..100 {
         let chave = largo(&format!(r"SYSTEM\CurrentControlSet\Control\Class\{{4d36e968-e325-11ce-bfc1-08002be10318}}\{i:04}"));
         let mut nome = [0u16; 512];
@@ -214,6 +215,14 @@ fn detectar_perfil() -> PerfilPc {
                 break;
             }
         }
+        v.push((nome, memoria));
+    }
+    v
+}
+
+fn detectar_perfil() -> PerfilPc {
+    let mut melhor = (0u64, PerfilPc::Personalizado);
+    for (nome, memoria) in adaptadores() {
         let perfil = perfil_da_gpu(&nome, memoria);
         // Havendo varios adaptadores registrados, prefere o reconhecido com maior VRAM.
         let peso = memoria.unwrap_or(match perfil {
@@ -226,6 +235,25 @@ fn detectar_perfil() -> PerfilPc {
         }
     }
     melhor.1
+}
+
+/// Fabricante da placa com mais VRAM, no nome que o PortWatch usa ("NVIDIA", "AMD", "Intel").
+pub fn fabricante_gpu() -> Option<&'static str> {
+    let l: Vec<_> = adaptadores().into_iter().filter_map(|(n, m)| fabricante_do_nome(&n).map(|f| (f, m.unwrap_or(0)))).collect();
+    l.into_iter().max_by_key(|x| x.1).map(|x| x.0)
+}
+
+fn fabricante_do_nome(nome: &str) -> Option<&'static str> {
+    let n = nome.to_ascii_lowercase();
+    if n.contains("nvidia") || n.contains("geforce") || n.contains("rtx") {
+        Some("NVIDIA")
+    } else if n.contains("radeon") || n.contains("amd") {
+        Some("AMD")
+    } else if n.contains("intel") && n.contains("arc") {
+        Some("Intel")
+    } else {
+        None
+    }
 }
 
 impl Ajustes {

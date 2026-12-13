@@ -118,9 +118,22 @@ pub fn abrir(cfg: Config, raiz: Raiz, p: Compartilhado) {
     for port in cfg.ativos() {
         p.lock().unwrap().status.insert(port.id.clone(), ports::descricao_instalada(&raiz, port));
     }
-    if cfg.verificar_ao_abrir {
-        let (c, r, pp) = (cfg.clone(), raiz.clone(), p.clone());
-        std::thread::spawn(move || crate::ao_abrir(&c, &r, &pp));
+    let escolha_jogo: Arc<Mutex<Option<String>>> = Arc::default();
+    {
+        // o principal acompanha o top 1 do PortWatch antes da checagem (que atualiza o principal)
+        let (mut c, r, pp, aviso) = (cfg.clone(), raiz.clone(), p.clone(), escolha_jogo.clone());
+        let verificar = cfg.verificar_ao_abrir;
+        std::thread::spawn(move || {
+            if let Some(m) = crate::catalogo::seguir_top1(&r, &c) {
+                if let Ok(novo) = crate::config::carregar(&r) {
+                    c = novo;
+                }
+                *aviso.lock().unwrap() = Some(m);
+            }
+            if verificar {
+                crate::ao_abrir(&c, &r, &pp);
+            }
+        });
     }
     let jogo_aberto: Arc<std::sync::atomic::AtomicBool> = Arc::default();
     {
@@ -192,7 +205,7 @@ pub fn abrir(cfg: Config, raiz: Raiz, p: Compartilhado) {
         cena: None,
         inicio: Instant::now(),
         hover_estrelas: None,
-        escolha_jogo: Arc::default(),
+        escolha_jogo,
         tem_token: cofre::ler().is_some(),
         marcados: Default::default(),
         janela_aberta: false,
