@@ -64,3 +64,9 @@ Referência pedida pelo Rian: TanTanTanS/larp-launcher (só as capturas do READM
 - Base direita: "Este PC" com placa de vídeo, processador, memória, memória de vídeo e Windows (registro e GlobalMemoryStatusEx, só leitura local).
 - Todas as outras abas abrem numa gaveta à direita (62% da largura, 760–1240 pontos; tela cheia abaixo de 1100), com título grande, abas sublinhadas e Fechar. Entra em 180 ms; B no controle e Esc fecham.
 - Linhas do bloco de baixo para cima nascem com a altura final para não invadir o rodapé.
+## Personalização por pasta (v1.11.0)
+
+- `personalizar\icone`: um .png ou .ico vira o ícone ao lado de Runtime Xbox, da janela, da barra de tarefas, dos atalhos e do exe recompilado (convertido para `dados\icone-personalizado.ico`). Sem arquivo, volta o selo RX.
+- `personalizar\fundo`: um .png, .jpg ou .ico vira o fundo padrão. Sem arquivo, volta a cena animada. O antigo `dados\fundo.*` é movido para lá.
+- O launcher confere as pastas a cada 2 s; trocar o arquivo não exige reabrir.
+

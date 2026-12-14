@@ -145,11 +145,17 @@ struct App {
     pc: crate::sistema::InfoPc,
     fundo: Option<egui::TextureHandle>,
     fundo_lido: bool,
+    /// icone de personalizar\icone (marca da tela); assinaturas para recarregar ao trocar arquivo
+    marca_tex: Option<egui::TextureHandle>,
+    sig_icone: Option<Option<(std::path::PathBuf, std::time::SystemTime)>>,
+    sig_fundo: Option<Option<(std::path::PathBuf, std::time::SystemTime)>>,
+    checado_pers: Instant,
     /// ultima aba aberta na gaveta de configuracoes
     aba_gaveta: Aba,
 }
 
 fn construir_app(cfg: Config, raiz: Raiz, p: Compartilhado) -> App {
+    crate::personalizar::preparar(&raiz);
     let coop_prefs = crate::coop::ler_prefs(&raiz);
     let sel = if cfg.port(&cfg.port_padrao).is_some_and(|p| p.ativo) { cfg.port_padrao.clone() } else { cfg.ativos().next().map(|x| x.id.clone()).unwrap_or_default() };
     for port in cfg.ativos() {
@@ -256,6 +262,10 @@ fn construir_app(cfg: Config, raiz: Raiz, p: Compartilhado) -> App {
         pc: crate::sistema::ler(),
         fundo: None,
         fundo_lido: false,
+        marca_tex: None,
+        sig_icone: None,
+        sig_fundo: None,
+        checado_pers: Instant::now() - Duration::from_secs(60),
         aba_gaveta: Aba::Ajustes,
     };
     match std::env::var("RXL_DEMO").as_deref() {
@@ -383,19 +393,30 @@ pub fn erro_fatal(msg: &str) {
     }
 }
 
-/// Poe o icone embutido no exe na janela (barra de tarefas e Alt+Tab).
-fn aplicar_icone() -> bool {
+/// Poe o icone na janela (barra de tarefas e Alt+Tab): o de personalizar\icone, ou o embutido no exe.
+fn aplicar_icone(raiz: &Raiz) -> bool {
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTSIZE, LoadImageW, SendMessageW, WM_SETICON};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTSIZE, LR_LOADFROMFILE, LoadImageW, SendMessageW, WM_SETICON};
     let titulo: Vec<u16> = "Runtime Xbox".encode_utf16().chain([0]).collect();
+    let arq = crate::personalizar::ico_gerado(raiz);
     unsafe {
         let h = FindWindowW(std::ptr::null(), titulo.as_ptr());
         if h.is_null() {
             return false;
         }
+        let (mut grande, mut pequeno) = (std::ptr::null_mut(), std::ptr::null_mut());
+        if arq.is_file() {
+            let w: Vec<u16> = arq.as_os_str().to_string_lossy().encode_utf16().chain([0]).collect();
+            grande = LoadImageW(std::ptr::null_mut(), w.as_ptr(), IMAGE_ICON, 256, 256, LR_LOADFROMFILE);
+            pequeno = LoadImageW(std::ptr::null_mut(), w.as_ptr(), IMAGE_ICON, 32, 32, LR_LOADFROMFILE);
+        }
         let m = GetModuleHandleW(std::ptr::null());
-        let grande = LoadImageW(m, 1 as _, IMAGE_ICON, 256, 256, LR_DEFAULTSIZE);
-        let pequeno = LoadImageW(m, 1 as _, IMAGE_ICON, 32, 32, 0);
+        if grande.is_null() {
+            grande = LoadImageW(m, 1 as _, IMAGE_ICON, 256, 256, LR_DEFAULTSIZE);
+        }
+        if pequeno.is_null() {
+            pequeno = LoadImageW(m, 1 as _, IMAGE_ICON, 32, 32, 0);
+        }
         if !grande.is_null() {
             SendMessageW(h, WM_SETICON, ICON_BIG as usize, grande as isize);
         }
@@ -550,8 +571,9 @@ impl eframe::App for App {
         if bloqueado {
             ui.disable();
         }
+        self.vigiar_personalizacao(&ctx);
         if !self.icone_ok {
-            self.icone_ok = aplicar_icone();
+            self.icone_ok = aplicar_icone(&self.raiz);
         }
         if self.cena.is_none() {
             self.cena = Some(Cena::nova(&ctx));
@@ -763,7 +785,7 @@ impl App {
         let topo = Rect::from_min_max(tela.min + vec2(m, 32.0), pos2(tela.max.x - m, tela.min.y + 128.0));
         ui.scope_builder(egui::UiBuilder::new().max_rect(topo), |ui| {
             ui.horizontal(|ui| {
-                marca(ui, if estreita { 40.0 } else { 56.0 });
+                marca(ui, if estreita { 40.0 } else { 56.0 }, self.marca_tex.as_ref());
                 ui.add_space(16.0);
                 if !estreita && !gaveta {
                     self.estrelas(ui, status);
@@ -898,15 +920,29 @@ impl App {
                 if botao_fantasma(ui, "Escolher jogo…", true).clicked() {
                     self.escolher_jogo();
                 }
-                if self.fundo.is_some() {
-                    if botao_fantasma(ui, "Usar a cena", true).on_hover_text("Remove a imagem escolhida e volta ao cenário animado").clicked() {
-                        for n in ["fundo.jpg", "fundo.png"] {
-                            let _ = std::fs::remove_file(self.raiz.dados().join(n));
+                if botao_fantasma(ui, "Pasta do ícone", true)
+                    .on_hover_text("Abre personalizar\\icone: um .png ou .ico ali vira o ícone da marca, da janela e dos atalhos")
+                    .clicked()
+                {
+                    abrir_pasta(&crate::personalizar::pasta_icone(&self.raiz));
+                }
+                if botao_fantasma(ui, "Pasta do fundo", true)
+                    .on_hover_text("Abre personalizar\\fundo: um .png, .jpg ou .ico ali vira o fundo padrão; pasta vazia volta à cena")
+                    .clicked()
+                {
+                    abrir_pasta(&crate::personalizar::pasta_fundo(&self.raiz));
+                }
+                let gerenciado = crate::personalizar::fundo(&self.raiz)
+                    .is_some_and(|p| p.file_stem().is_some_and(|s| s.eq_ignore_ascii_case("fundo")));
+                if self.fundo.is_some() && gerenciado {
+                    if botao_fantasma(ui, "Usar a cena", true).on_hover_text("Remove a imagem escolhida pelo launcher e volta ao cenário animado").clicked() {
+                        for n in ["fundo.jpg", "fundo.png", "fundo.ico"] {
+                            let _ = std::fs::remove_file(crate::personalizar::pasta_fundo(&self.raiz).join(n));
                         }
-                        self.fundo = None;
+                        self.sig_fundo = None;
                     }
                 }
-                if botao_fantasma(ui, "Imagem de fundo…", true).on_hover_text("Usa uma imagem sua (JPG ou PNG) atrás da tela inicial").clicked() {
+                if botao_fantasma(ui, "Imagem de fundo…", true).on_hover_text("Copia uma imagem sua (PNG, JPG ou ICO) para a pasta do fundo").clicked() {
                     self.escolher_fundo();
                 }
             });
@@ -971,11 +1007,44 @@ impl App {
         ui.add_space(12.0);
     }
 
+    /// A cada 2 s confere personalizar\icone e personalizar\fundo; se o arquivo mudou, recarrega
+    /// (icone: gera o .ico, troca a marca, a janela e o icone dos atalhos existentes).
+    fn vigiar_personalizacao(&mut self, ctx: &egui::Context) {
+        if self.checado_pers.elapsed() < Duration::from_secs(2) {
+            return;
+        }
+        self.checado_pers = Instant::now();
+        let sf = crate::personalizar::assinatura(&crate::personalizar::fundo(&self.raiz));
+        if self.sig_fundo.as_ref() != Some(&sf) {
+            self.sig_fundo = Some(sf);
+            self.fundo_lido = false;
+        }
+        let si = crate::personalizar::assinatura(&crate::personalizar::icone(&self.raiz));
+        if self.sig_icone.as_ref() == Some(&si) {
+            return;
+        }
+        let primeira = self.sig_icone.is_none();
+        self.sig_icone = Some(si);
+        let ico = crate::personalizar::gerar_ico(&self.raiz);
+        self.marca_tex = crate::personalizar::icone(&self.raiz)
+            .and_then(|p| crate::personalizar::abrir(&p).ok())
+            .map(|img| {
+                let q = crate::personalizar::quadrado(&img, 128);
+                let c = egui::ColorImage::from_rgba_unmultiplied([128, 128], q.as_raw());
+                ctx.load_texture("marca", c, egui::TextureOptions::LINEAR)
+            });
+        self.icone_ok = false;
+        // Na abertura so mexe nos atalhos se o icone deles estiver diferente; depois, a cada troca.
+        if std::env::var_os("RXL_DEMO").is_none() {
+            std::thread::spawn(move || atualizar_icone_atalhos(ico.as_deref(), primeira));
+        }
+    }
+
     fn escolher_fundo(&mut self) {
         let (saida, raiz) = (self.escolha_jogo.clone(), self.raiz.clone());
         self.tarefa(move || {
             let script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; \
-                $d.Title = 'Imagem de fundo do launcher'; $d.Filter = 'Imagens (*.jpg;*.jpeg;*.png)|*.jpg;*.jpeg;*.png'; \
+                $d.Title = 'Imagem de fundo do launcher'; $d.Filter = 'Imagens (*.png;*.jpg;*.jpeg;*.ico)|*.png;*.jpg;*.jpeg;*.ico'; \
                 if ($d.ShowDialog() -eq 'OK') { $d.FileName }";
             let s = util::rodar(util::cmd("powershell.exe").args(["-NoProfile", "-STA", "-Command", script]));
             let nome = s.texto.trim();
@@ -983,10 +1052,14 @@ impl App {
                 return;
             }
             let arq = std::path::Path::new(nome);
-            let ext = if arq.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) { "png" } else { "jpg" };
-            let pasta = raiz.dados();
+            let ext = match arq.extension().map(|e| e.to_string_lossy().to_lowercase()).as_deref() {
+                Some("png") => "png",
+                Some("ico") => "ico",
+                _ => "jpg",
+            };
+            let pasta = crate::personalizar::pasta_fundo(&raiz);
             let _ = std::fs::create_dir_all(&pasta);
-            for n in ["fundo.jpg", "fundo.png"] {
+            for n in ["fundo.jpg", "fundo.png", "fundo.ico"] {
                 let _ = std::fs::remove_file(pasta.join(n));
             }
             let msg = match std::fs::copy(arq, pasta.join(format!("fundo.{ext}"))) {
@@ -2358,8 +2431,8 @@ fn degrade(p: &egui::Painter, r: Rect, a: u8, b: u8, vertical: bool) {
 }
 
 fn carregar_fundo(ctx: &egui::Context, raiz: &Raiz) -> Option<egui::TextureHandle> {
-    let arq = ["fundo.jpg", "fundo.png"].iter().map(|n| raiz.dados().join(n)).find(|p| p.is_file())?;
-    let img = match image::open(&arq) {
+    let arq = crate::personalizar::fundo(raiz)?;
+    let img = match crate::personalizar::abrir(&arq) {
         Ok(i) => i,
         Err(e) => {
             util::log(format!("Imagem de fundo {}: {e}", arq.display()));
@@ -2373,10 +2446,17 @@ fn carregar_fundo(ctx: &egui::Context, raiz: &Raiz) -> Option<egui::TextureHandl
     Some(ctx.load_texture("fundo", c, egui::TextureOptions::LINEAR))
 }
 
-/// Marca: selo "RX" e o nome, no tamanho pedido.
-fn marca(ui: &mut egui::Ui, tam: f32) {
+/// Marca: o icone de personalizar\icone (ou o selo "RX") e o nome, no tamanho pedido.
+fn marca(ui: &mut egui::Ui, tam: f32, icone: Option<&egui::TextureHandle>) {
     let (r, _) = ui.allocate_exact_size(vec2(tam, tam), Sense::hover());
     let p = ui.painter();
+    if let Some(tex) = icone {
+        p.image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        ui.add_space(8.0);
+        ui.label(semi("Runtime", tam * 0.7).color(TEXTO));
+        ui.label(semi("Xbox", tam * 0.7).color(DESTAQUE));
+        return;
+    }
     p.rect_filled(r, tam * 0.22, DESTAQUE);
     p.rect_filled(Rect::from_min_max(pos2(r.min.x, r.center().y), r.max), tam * 0.22, Color32::from_rgba_unmultiplied(0x6A, 0x2C, 0xC8, 0x70));
     p.text(r.center(), egui::Align2::CENTER_CENTER, "RX", egui::FontId::new(tam * 0.42, egui::FontFamily::Name("semi".into())), Color32::WHITE);
@@ -2573,16 +2653,52 @@ fn reiniciar() {
     std::process::exit(0);
 }
 
-/// Atalhos "Runtime Xbox" na area de trabalho e no menu Iniciar, com o icone embutido no exe.
+/// Icone para os atalhos: o .ico de personalizar\icone, ou o embutido no exe.
+fn local_icone(exe: &std::path::Path) -> String {
+    let raiz = Raiz::descobrir();
+    let ico = crate::personalizar::ico_gerado(&raiz);
+    if crate::personalizar::icone(&raiz).is_some() && ico.is_file() {
+        ico.to_string_lossy().replace('\'', "''") + ",0"
+    } else {
+        exe.to_string_lossy().replace('\'', "''") + ",0"
+    }
+}
+
+/// Troca o icone dos atalhos "Runtime Xbox" que ja existem (nao cria atalho novo).
+/// Na abertura (`so_se_diferente`) so grava quando o icone deles nao for o esperado.
+fn atualizar_icone_atalhos(ico: Option<&std::path::Path>, so_se_diferente: bool) {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let alvo = match ico {
+        Some(i) => i.to_string_lossy().replace('\'', "''") + ",0",
+        None => exe.to_string_lossy().replace('\'', "''") + ",0",
+    };
+    let exe_s = exe.to_string_lossy().replace('\'', "''");
+    let script = format!(
+        "$sh = New-Object -ComObject WScript.Shell; \
+         foreach ($pasta in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {{ \
+           $a = Join-Path $pasta 'Runtime Xbox.lnk'; if (-not (Test-Path $a)) {{ continue }}; \
+           $l = $sh.CreateShortcut($a); if ($l.TargetPath -ne '{exe_s}') {{ continue }}; \
+           if ({so} -and $l.IconLocation -eq '{alvo}') {{ continue }}; \
+           $l.IconLocation = '{alvo}'; $l.Save(); 'icone do atalho: ' + $a }}",
+        so = if so_se_diferente { "$true" } else { "$false" }
+    );
+    let s = util::rodar(util::cmd("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", &script]));
+    if !s.texto.trim().is_empty() {
+        util::log(s.texto.trim().to_string());
+    }
+}
+
+/// Atalhos "Runtime Xbox" na area de trabalho e no menu Iniciar, com o icone personalizado ou o do exe.
 pub fn criar_atalhos() -> Result<String, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe_s = exe.to_string_lossy().replace('\'', "''");
     let dir = exe.parent().unwrap().to_string_lossy().replace('\'', "''");
+    let icone = local_icone(&exe);
     let script = format!(
         "$sh = New-Object -ComObject WScript.Shell; $feitos = @(); \
          foreach ($pasta in @([Environment]::GetFolderPath('Desktop'), (Join-Path ([Environment]::GetFolderPath('Programs')) ''))) {{ \
            $l = $sh.CreateShortcut((Join-Path $pasta 'Runtime Xbox.lnk')); $l.TargetPath = '{exe_s}'; $l.WorkingDirectory = '{dir}'; \
-           $l.IconLocation = '{exe_s},0'; $l.Description = 'Runtime Xbox - ports de GTA VI'; $l.Save(); $feitos += $l.FullName }}; \
+           $l.IconLocation = '{icone}'; $l.Description = 'Runtime Xbox - ports de GTA VI'; $l.Save(); $feitos += $l.FullName }}; \
          'atalhos: ' + ($feitos -join ' | ')"
     );
     let s = util::rodar(util::cmd("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", &script]));

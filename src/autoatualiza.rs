@@ -131,7 +131,8 @@ pub fn verificar(cfg: &Config, raiz: &Raiz, f: &Ferramentas, simular: bool) -> A
     };
     let mut c = cmd(&f.cargo);
     c.current_dir(&dir).args(["build", "--release", "--locked"]).env("RUSTUP_TOOLCHAIN", &tc).env_remove("RUSTFLAGS");
-    let icone = raiz.0.join(r"launcher\icone.ico");
+    // Icone do exe: o de personalizar\icone (convertido para .ico), senao launcher\icone.ico.
+    let icone = crate::personalizar::gerar_ico(raiz).unwrap_or_else(|| raiz.0.join(r"launcher\icone.ico"));
     if icone.is_file() {
         c.env("RXL_ICONE", &icone);
     }

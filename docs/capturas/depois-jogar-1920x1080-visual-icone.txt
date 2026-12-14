@@ -1,0 +1,1 @@
+Layout: 1536x864 pontos; framebuffer: 1920x1080 pixels.

@@ -16,6 +16,7 @@ mod privacidade;
 mod validacao;
 mod diagnostico;
 mod controle;
+mod personalizar;
 mod sistema;
 mod remoto;
 mod runtime;
@@ -66,7 +67,7 @@ fn ferramentas(cfg: &Config, raiz: &Raiz, p: &Compartilhado, simular: bool) -> O
 /// Algum jogo de algum port aberto?
 pub fn jogo_aberto_algum(cfg: &Config) -> bool {
     let processos = util::rodar(util::cmd("tasklist.exe").args(["/fo", "csv", "/nh"]));
-    // Falha de consulta bloqueia alterações. Inclui ports desativados e os executáveis conhecidos.
+    // Falha de consulta bloqueia alteraÃ§Ãµes. Inclui ports desativados e os executÃ¡veis conhecidos.
     if !processos.ok { return true; }
     let texto = processos.texto.to_ascii_lowercase();
     ["vodka.exe", "larp.exe", "game_scarlett_master.exe"].into_iter()
