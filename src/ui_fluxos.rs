@@ -217,7 +217,7 @@ impl App {
                 }
                 Acao::Jogar if !modal => {
                     if let Some(port) = self.cfg.port(&self.sel).cloned() {
-                        self.jogar(ctx, port);
+                        self.pedir_save = Some(port);
                     }
                 }
                 _ => {}

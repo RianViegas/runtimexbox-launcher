@@ -150,6 +150,8 @@ struct App {
     sig_icone: Option<Option<(std::path::PathBuf, std::time::SystemTime)>>,
     sig_fundo: Option<Option<(std::path::PathBuf, std::time::SystemTime)>>,
     checado_pers: Instant,
+    /// Jogar clicado: aguardando a escolha entre continuar e o save avancado
+    pedir_save: Option<Port>,
     /// ultima aba aberta na gaveta de configuracoes
     aba_gaveta: Aba,
 }
@@ -266,6 +268,7 @@ fn construir_app(cfg: Config, raiz: Raiz, p: Compartilhado) -> App {
         sig_icone: None,
         sig_fundo: None,
         checado_pers: Instant::now() - Duration::from_secs(60),
+        pedir_save: None,
         aba_gaveta: Aba::Ajustes,
     };
     match std::env::var("RXL_DEMO").as_deref() {
@@ -572,6 +575,7 @@ impl eframe::App for App {
             ui.disable();
         }
         self.vigiar_personalizacao(&ctx);
+        self.janela_save(&ctx);
         if !self.icone_ok {
             self.icone_ok = aplicar_icone(&self.raiz);
         }
@@ -771,7 +775,7 @@ impl App {
     fn tela_inicial(
         &mut self,
         ui: &mut egui::Ui,
-        ctx: &egui::Context,
+        _ctx: &egui::Context,
         tela: Rect,
         status: &std::collections::BTreeMap<String, String>,
         novo: Option<&str>,
@@ -829,7 +833,7 @@ impl App {
             ui.allocate_ui_with_layout(vec2(ui.available_width(), 76.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 let texto = if jogando.is_some() { "Jogando…" } else { "Jogar" };
                 if botao_jogar(ui, texto, pode, vec2(larg_jogar, 76.0)).clicked() {
-                    self.jogar(ctx, port.clone());
+                    self.pedir_save = Some(port.clone());
                 }
                 if botao_icone(ui, "⚙", true).on_hover_text("Configurar o jogo deste port").clicked() {
                     self.aba = Aba::Ajustes;
@@ -2349,7 +2353,42 @@ impl App {
         self.tarefa(move || crate::verificar_tudo(&c, &r, &pp, so.as_deref(), forcar, false));
     }
 
-    fn jogar(&mut self, ctx: &egui::Context, port: Port) {
+    /// Pergunta ao clicar Jogar: continuar o proprio jogo ou comecar do save avancado.
+    fn janela_save(&mut self, ctx: &egui::Context) {
+        let Some(port) = self.pedir_save.clone() else { return };
+        let quadro = egui::Frame::new().fill(SUPERFICIE).stroke(Stroke::new(1.0, LINHA)).corner_radius(16).inner_margin(24);
+        let mut escolha: Option<bool> = None;
+        let mut fechar = false;
+        let r = egui::Modal::new(egui::Id::unique("janela-save")).frame(quadro).show(ctx, |ui| {
+            ui.set_width(520.0_f32.min(ctx.content_rect().width() - 64.0));
+            ui.label(semi("Como quer começar?", 24.0).color(TEXTO));
+            ui.label(RichText::new(format!("{} · escolha o save desta partida.", port.nome)).color(SUAVE));
+            ui.add_space(16.0);
+            if botao_jogar(ui, "Continuar meu jogo", true, vec2(ui.available_width(), 56.0)).clicked() {
+                escolha = Some(false);
+            }
+            ui.add_space(10.0);
+            if botao_fantasma(ui, "Começar do save 53% (teste mais à frente)", true)
+                .on_hover_text("Baixa o save de 53% do GitHub, guarda um backup dos seus saves em dados\\backup-saves e coloca o 53% como o mais recente. No jogo, carregue o save mais recente.")
+                .clicked()
+            {
+                escolha = Some(true);
+            }
+            ui.add_space(10.0);
+            if ui.button("Cancelar").clicked() {
+                fechar = true;
+            }
+        });
+        if r.should_close() || fechar {
+            self.pedir_save = None;
+        }
+        if let Some(s53) = escolha {
+            self.pedir_save = None;
+            self.jogar(ctx, port, s53);
+        }
+    }
+
+    fn jogar(&mut self, ctx: &egui::Context, port: Port, save53: bool) {
         if std::env::var_os("RXL_DEMO").is_some() {
             self.aviso = "Demonstração: execução do jogo desativada.".into();
             return;
@@ -2371,6 +2410,17 @@ impl App {
         pp.lock().unwrap().jogando = Some(port.id.clone());
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
         self.tarefa(move || {
+            if save53 {
+                if let Err(e) = crate::save_avancado::aplicar(&r) {
+                    util::log(format!("jogar: {e}"));
+                    let mut g = pp.lock().unwrap();
+                    g.erro = Some(e);
+                    g.jogando = None;
+                    ctx2.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                    ctx2.request_repaint();
+                    return;
+                }
+            }
             let pm = pp.lock().unwrap().ferramentas.as_ref().and_then(|f| f.presentmon.clone());
             let pm = pm.or_else(|| {
                 let p = r.0.join(r"ferramentas\PresentMon\PresentMon.exe");
