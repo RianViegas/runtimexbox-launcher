@@ -66,6 +66,17 @@ pub fn assinatura(p: &Option<PathBuf>) -> Option<(PathBuf, SystemTime)> {
     Some((p.clone(), std::fs::metadata(p).and_then(|m| m.modified()).ok()?))
 }
 
+/// Imagens padrao, embutidas a partir de personalizar\ do repositorio (vazias se nao houver).
+pub const PADRAO_ICONE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/padrao-icone.bin"));
+pub const PADRAO_FUNDO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/padrao-fundo.bin"));
+
+pub fn padrao(bytes: &[u8]) -> Option<image::DynamicImage> {
+    if bytes.is_empty() {
+        return None;
+    }
+    image::load_from_memory(bytes).map_err(|e| crate::util::log(format!("imagem padrao embutida: {e}"))).ok()
+}
+
 /// Abre a imagem (png, jpg ou ico; do .ico pega o maior quadro).
 pub fn abrir(p: &Path) -> Result<image::DynamicImage, String> {
     image::open(p).map_err(|e| e.to_string())

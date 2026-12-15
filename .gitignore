@@ -8,3 +8,6 @@
 /docs/capturas/*.bmp
 # Scripts antigos do PC, so para consulta local.
 /referencia/
+
+# Imagens padrao do launcher (embutidas no exe pelo build.rs)
+!/personalizar/**

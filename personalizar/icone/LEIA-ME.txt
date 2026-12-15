@@ -1,0 +1,4 @@
+Icone padrao do launcher: coloque aqui um .png ou .ico (quadrado, 256x256 ou maior).
+Vale o primeiro arquivo em ordem alfabetica. Vai embutido no RuntimeXbox.exe na proxima versao
+(icone do exe, do atalho, da janela e ao lado de 'Runtime Xbox').
+No PC, a pasta RuntimeXbox\personalizar\icone tem prioridade sobre este.

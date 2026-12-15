@@ -18,10 +18,29 @@ fn main() {
         .unwrap_or_else(|| "local".into());
     println!("cargo:rustc-env=RXL_COMMIT={commit}");
 
-    // O icone (logo de terceiros) fica fora do repositorio: recursos\icone.ico ou RXL_ICONE.
-    let icone = std::env::var_os("RXL_ICONE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("recursos").join("icone.ico"));
+    // Imagens padrao do repositorio (personalizar\icone e personalizar\fundo): vao embutidas no exe.
+    // No PC, raiz\personalizar continua tendo prioridade sobre elas.
+    println!("cargo:rerun-if-changed=personalizar");
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let ic_repo = escolher(&PathBuf::from(r"personalizar\icone"), &["ico", "png"]);
+    let fu_repo = escolher(&PathBuf::from(r"personalizar\fundo"), &["png", "jpg", "jpeg", "ico"]);
+    for (arq, nome) in [(&ic_repo, "padrao-icone.bin"), (&fu_repo, "padrao-fundo.bin")] {
+        let bytes = arq.as_ref().map(|p| std::fs::read(p).expect("ler imagem padrao")).unwrap_or_default();
+        std::fs::write(out.join(nome), bytes).expect("gravar imagem padrao");
+    }
+
+    // Ordem do icone do exe: personalizar\icone do repositorio, RXL_ICONE, recursos\icone.ico (fora do repo), neutro.
+    let icone = match &ic_repo {
+        Some(p) if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) => {
+            let ico = out.join("icone-repo.ico");
+            png_para_ico(p, &ico);
+            ico
+        }
+        Some(p) => p.clone(),
+        None => std::env::var_os("RXL_ICONE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("recursos").join("icone.ico")),
+    };
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winresource::WindowsResource::new();
         if icone.is_file() {
@@ -38,6 +57,33 @@ fn main() {
             println!("cargo:warning=recurso do Windows nao embutido: {e}");
         }
     }
+}
+
+/// Primeiro arquivo (ordem alfabetica) da pasta com uma das extensoes.
+fn escolher(pasta: &std::path::Path, exts: &[&str]) -> Option<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(pasta)
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.is_file() && p.extension().and_then(|e| e.to_str()).is_some_and(|e| exts.iter().any(|x| x.eq_ignore_ascii_case(e))))
+        .collect();
+    v.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
+    v.into_iter().next()
+}
+
+/// PNG -> ICO com 16..256 px, centralizado em fundo transparente (igual ao personalizar.rs).
+fn png_para_ico(orig: &std::path::Path, destino: &std::path::Path) {
+    use image::codecs::ico::{IcoEncoder, IcoFrame};
+    let img = image::open(orig).expect("abrir icone png do repositorio");
+    let quadros: Vec<IcoFrame> = [16u32, 24, 32, 48, 64, 128, 256]
+        .iter()
+        .map(|&t| {
+            let r = img.resize(t, t, image::imageops::FilterType::Lanczos3).to_rgba8();
+            let mut q = image::RgbaImage::new(t, t);
+            image::imageops::overlay(&mut q, &r, ((t - r.width()) / 2) as i64, ((t - r.height()) / 2) as i64);
+            IcoFrame::as_png(q.as_raw(), t, t, image::ExtendedColorType::Rgba8).expect("quadro do ico")
+        })
+        .collect();
+    IcoEncoder::new(std::fs::File::create(destino).expect("criar ico")).encode_images(&quadros).expect("gravar ico");
 }
 
 /// ICO com BMP 32 bits (16..256 px): quadrado arredondado em gradiente rosa->laranja com um "play" branco.

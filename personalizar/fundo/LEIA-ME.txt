@@ -1,0 +1,3 @@
+Fundo padrao do launcher: coloque aqui um .png, .jpg ou .ico (1920x1080 ou maior).
+Vale o primeiro arquivo em ordem alfabetica. Vai embutido no RuntimeXbox.exe na proxima versao.
+No PC, a pasta RuntimeXbox\personalizar\fundo tem prioridade sobre este.

@@ -1032,6 +1032,7 @@ impl App {
         let ico = crate::personalizar::gerar_ico(&self.raiz);
         self.marca_tex = crate::personalizar::icone(&self.raiz)
             .and_then(|p| crate::personalizar::abrir(&p).ok())
+            .or_else(|| crate::personalizar::padrao(crate::personalizar::PADRAO_ICONE))
             .map(|img| {
                 let q = crate::personalizar::quadrado(&img, 128);
                 let c = egui::ColorImage::from_rgba_unmultiplied([128, 128], q.as_raw());
@@ -2481,13 +2482,16 @@ fn degrade(p: &egui::Painter, r: Rect, a: u8, b: u8, vertical: bool) {
 }
 
 fn carregar_fundo(ctx: &egui::Context, raiz: &Raiz) -> Option<egui::TextureHandle> {
-    let arq = crate::personalizar::fundo(raiz)?;
-    let img = match crate::personalizar::abrir(&arq) {
-        Ok(i) => i,
-        Err(e) => {
-            util::log(format!("Imagem de fundo {}: {e}", arq.display()));
-            return None;
-        }
+    // Ordem: raiz\personalizar\fundo, depois o fundo padrao embutido do repositorio, depois a cena.
+    let img = match crate::personalizar::fundo(raiz) {
+        Some(arq) => match crate::personalizar::abrir(&arq) {
+            Ok(i) => i,
+            Err(e) => {
+                util::log(format!("Imagem de fundo {}: {e}", arq.display()));
+                return None;
+            }
+        },
+        None => crate::personalizar::padrao(crate::personalizar::PADRAO_FUNDO)?,
     };
     // Ate 2560 de largura: nitida em 1440p sem pesar na memoria de video.
     let img = if img.width() > 2560 { img.resize(2560, u32::MAX, image::imageops::FilterType::Triangle) } else { img };
