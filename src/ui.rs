@@ -816,8 +816,9 @@ impl App {
             });
         });
 
-        // Rodape de estado ocupa os ultimos 28 pontos; o bloco do Jogar fica logo acima.
-        let base = tela.max.y - 48.0;
+        // Rodape de estado ocupa os ultimos 28 pontos; o bloco do Jogar fica acima, com folga
+        // para nao encostar na borda da janela nem na barra de tarefas.
+        let base = tela.max.y - 80.0;
         let larg_jogar = 420.0_f32.min(tela.width() - 2.0 * m - 120.0).max(220.0);
         let bloco = Rect::from_min_max(pos2(tela.min.x + m, base - 300.0), pos2(tela.min.x + m + larg_jogar + 140.0, base));
         let port = self.cfg.port(&self.sel).cloned();
