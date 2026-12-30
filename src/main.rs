@@ -3,6 +3,7 @@
 
 mod autoatualiza;
 mod catalogo;
+mod mods;
 mod cena;
 mod cofre;
 mod config;

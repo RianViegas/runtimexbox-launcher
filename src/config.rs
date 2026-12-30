@@ -245,6 +245,12 @@ pub fn gpu_detectada() -> crate::validacao::Gpu {
 
 /// Fabricante da placa com mais VRAM, no nome que o PortWatch usa ("NVIDIA", "AMD", "Intel").
 pub fn fabricante_gpu() -> Option<&'static str> {
+    // Capturas de teste (RXL_DEMO) podem simular outra GPU: RXL_GPU=NVIDIA|AMD|Intel.
+    if std::env::var_os("RXL_DEMO").is_some() {
+        if let Ok(g) = std::env::var("RXL_GPU") {
+            return ["NVIDIA", "AMD", "Intel"].into_iter().find(|x| x.eq_ignore_ascii_case(&g));
+        }
+    }
     let l: Vec<_> = adaptadores().into_iter().filter_map(|(n, m)| fabricante_do_nome(&n).map(|f| (f, m.unwrap_or(0)))).collect();
     l.into_iter().max_by_key(|x| x.1).map(|x| x.0)
 }

@@ -74,6 +74,7 @@ fn rolagem(id: &'static str) -> Rolagem {
 enum Aba {
     Jogar,
     Ports,
+    Mods,
     Desempenho,
     Manutencao,
     Ajustes,
@@ -129,6 +130,16 @@ struct App {
     cat_busca: String,
     cat_url: String,
     cat_msg: (String, bool),
+    /// aba Ports: ranking por fps na GPU escolhida em vez da ordem por nota do site
+    cat_ranking: bool,
+    /// aba Mods: catalogo de mods do PortWatch e filtros
+    mods: Arc<Mutex<Option<Result<crate::mods::Catalogo, String>>>>,
+    mods_pedido: bool,
+    mods_cat: String,
+    mods_busca: String,
+    mods_do_principal: bool,
+    /// tela inicial: data do save mais recente do port escolhido (relido a cada 30 s)
+    ultimo_save: Option<(Instant, String, Option<String>)>,
     privacidade: crate::privacidade::Preferencias,
     privacidade_aberta: bool,
     servicos_iniciados: bool,
@@ -210,6 +221,7 @@ fn construir_app(cfg: Config, raiz: Raiz, p: Compartilhado) -> App {
             Ok("ajuda") => Aba::Ajuda,
             Ok("coop") => Aba::Coop,
             Ok("ports") => Aba::Ports,
+            Ok("mods") => Aba::Mods,
             Ok("desempenho") => Aba::Desempenho,
             Ok("manutencao") => Aba::Manutencao,
             _ => Aba::Jogar,
@@ -243,12 +255,19 @@ fn construir_app(cfg: Config, raiz: Raiz, p: Compartilhado) -> App {
         jogo_aberto,
         cat: Arc::default(),
         cat_pedido: false,
-        cat_gpu: String::new(),
+        cat_gpu: crate::config::fabricante_gpu().unwrap_or_default().to_string(),
         cat_rt: 0,
         cat_aposentados: false,
         cat_busca: String::new(),
         cat_url: String::new(),
         cat_msg: (String::new(), false),
+        cat_ranking: true,
+        mods: Arc::default(),
+        mods_pedido: false,
+        mods_cat: String::new(),
+        mods_busca: String::new(),
+        mods_do_principal: true,
+        ultimo_save: None,
         privacidade_aberta: !privacidade.aceita(),
         privacidade,
         gpu,
@@ -850,6 +869,17 @@ impl App {
             if let Some(u) = partidas.last() {
                 ui.label(RichText::new(format!("Última partida: {} FPS · 1% low {} · {} partidas", u.media, u.low, partidas.len())).size(14.0).color(SUAVE));
             }
+            let velho = self.ultimo_save.as_ref().is_none_or(|(t, id, _)| *id != port.id || t.elapsed() > Duration::from_secs(30));
+            if velho {
+                let quando = port.saves.as_ref().and_then(|s| {
+                    let dir = std::path::PathBuf::from(port.expandir(&s.pasta, &self.raiz, None)).join(&s.sub);
+                    save_mais_recente(&dir)
+                });
+                self.ultimo_save = Some((Instant::now(), port.id.clone(), quando));
+            }
+            if let Some((_, _, Some(q))) = &self.ultimo_save {
+                ui.label(RichText::new(format!("Último save: {q}")).size(14.0).color(SUAVE));
+            }
             let ativos: Vec<_> = self.cfg.ativos().map(|p| (p.id.clone(), p.nome.clone())).collect();
             if ativos.len() > 1 {
                 ui.allocate_ui_with_layout(vec2(ui.available_width(), 34.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -885,9 +915,26 @@ impl App {
             }
         });
 
+        // Top 1 da GPU deste PC no PortWatch (mesma regra do principal automatico).
+        if !self.cat_pedido && self.privacidade.aceita() {
+            self.carregar_catalogo();
+        }
+        let top: Option<(String, String, Color32)> = crate::config::fabricante_gpu().and_then(|g| {
+            let c = self.cat.lock().unwrap();
+            let c = c.as_ref()?.as_ref().ok()?;
+            let t = crate::catalogo::top1(c, g)?;
+            let (onde, cor) = match crate::catalogo::no_launcher(&self.cfg, &t.repo) {
+                Some(p) if self.cfg.principal().is_some_and(|x| x.id == p.id) => ("é o seu principal".to_string(), SUCESSO),
+                Some(p) if p.ativo => (format!("no launcher ({})", p.id), SUAVE),
+                Some(_) => ("no launcher, desativado".into(), OURO),
+                None => ("fora do launcher · Configurações › Ports".into(), OURO),
+            };
+            let n = t.por_gpu.iter().find(|x| x.0.eq_ignore_ascii_case(g)).map(|x| x.1).unwrap_or(0);
+            Some((format!("TOP 1 {} HOJE", g.to_uppercase()), format!("{} · {:.1} fps · {n} relatos · {onde}", t.nome, t.fps_gpu(g).unwrap_or(0.0)), cor))
+        });
         if !estreita && !gaveta {
             let larg = 500.0;
-            let caixa = Rect::from_min_max(pos2(tela.max.x - m - larg, base - 220.0), pos2(tela.max.x - m, base));
+            let caixa = Rect::from_min_max(pos2(tela.max.x - m - larg, base - 300.0), pos2(tela.max.x - m, base));
             ui.scope_builder(egui::UiBuilder::new().max_rect(caixa).layout(egui::Layout::bottom_up(egui::Align::Min)), |ui| {
                 ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
                 let gb = |v: Option<u64>| v.map(|g| format!("{g} GB")).unwrap_or_else(|| "—".into());
@@ -903,6 +950,12 @@ impl App {
                     });
                 }
                 ui.label(semi("ESTE PC", 14.0).color(DESTAQUE));
+                if let Some((titulo, linha, cor)) = &top {
+                    ui.add_space(14.0);
+                    ui.add(egui::Label::new(semi(linha, 15.0).color(cor.to_owned())).truncate())
+                        .on_hover_text("Maior fps médio nesta GPU no PortWatch, com 10 relatos ou mais e sem relatos suspeitos");
+                    ui.label(semi(titulo, 14.0).color(DESTAQUE));
+                }
             });
         }
     }
@@ -973,6 +1026,7 @@ impl App {
         ui.scope_builder(egui::UiBuilder::new().max_rect(resto), |ui| match vis {
             Aba::Jogar | Aba::Ajustes => self.aba_ajustes(ui, jogando),
             Aba::Ports => self.aba_ports(ui),
+            Aba::Mods => self.aba_mods(ui),
             Aba::Desempenho => self.aba_desempenho(ui),
             Aba::Manutencao => {
                 self.secao_precarga(ui);
@@ -1126,10 +1180,11 @@ impl App {
         });
     }
 
-    fn abas() -> [(Aba, &'static str); 7] {
+    fn abas() -> [(Aba, &'static str); 8] {
         [
             (Aba::Jogar, "Jogar"),
             (Aba::Ports, "Ports"),
+            (Aba::Mods, "Mods"),
             (Aba::Desempenho, "Desempenho"),
             (Aba::Manutencao, "Manutenção"),
             (Aba::Ajustes, "Ajustes"),
@@ -1229,6 +1284,10 @@ impl App {
                     chip(ui, &mut self.cat_rt, 1, "Com RT");
                     chip(ui, &mut self.cat_rt, 2, "Sem RT");
                     ui.add_space(14.0);
+                    ui.label(RichText::new("Ordem").size(13.0).color(SUAVE));
+                    chip(ui, &mut self.cat_ranking, true, "Ranking de fps");
+                    chip(ui, &mut self.cat_ranking, false, "Nota do site");
+                    ui.add_space(14.0);
                     ui.checkbox(&mut self.cat_aposentados, "Mostrar aposentados");
                     ui.add(egui::TextEdit::singleline(&mut self.cat_busca).hint_text("Buscar nome ou repositório").desired_width(200.0));
                 });
@@ -1262,7 +1321,7 @@ impl App {
                 };
                 let busca = self.cat_busca.trim().to_lowercase();
                 let gpu = self.cat_gpu.clone();
-                let filtrados: Vec<&Item> = itens
+                let mut filtrados: Vec<&Item> = itens
                     .iter()
                     .filter(|i| self.cat_aposentados || i.status != "retired")
                     .filter(|i| gpu.is_empty() || i.tem_gpu(&gpu))
@@ -1273,6 +1332,16 @@ impl App {
                     })
                     .filter(|i| busca.is_empty() || i.nome.to_lowercase().contains(&busca) || i.repo.to_lowercase().contains(&busca))
                     .collect();
+                if self.cat_ranking {
+                    // Ranking como no site: 10 relatos ou mais na GPU, maior fps primeiro; o resto mantem a ordem da nota.
+                    let g = if gpu.is_empty() { None } else { Some(gpu.as_str()) };
+                    let fps_de = |i: &Item| match g {
+                        Some(g) if i.por_gpu.iter().any(|(x, n, _)| x.eq_ignore_ascii_case(g) && *n >= 10) => i.fps_gpu(g),
+                        None if i.relatos >= 10 => i.fps,
+                        _ => None,
+                    };
+                    filtrados.sort_by(|a, b| fps_de(b).unwrap_or(-1.0).partial_cmp(&fps_de(a).unwrap_or(-1.0)).unwrap_or(std::cmp::Ordering::Equal));
+                }
                 if filtrados.is_empty() {
                     ui.label(RichText::new("Nenhum port com esses filtros.").color(SUAVE));
                     return;
@@ -1301,6 +1370,11 @@ impl App {
                                     }
                                     if !it.status_txt().is_empty() {
                                         ui.label(RichText::new(it.status_txt()).size(13.0).color(CINZA));
+                                    }
+                                    if it.suspeito {
+                                        ui.label(RichText::new("Relatos suspeitos").size(13.0).color(OURO)).on_hover_text(
+                                            "O PortWatch marcou uma rajada de relatos em pouco tempo e de poucos testadores. O fps pode estar inflado; o launcher não o usa como top 1.",
+                                        );
                                     }
                                 });
                                 ui.horizontal_wrapped(|ui| {
@@ -1376,7 +1450,7 @@ impl App {
                                 });
                                 ui.horizontal_wrapped(|ui| {
                                     let quedas = it.quedas_h.map(|q| format!("{q:.2} quedas/h")).unwrap_or("– quedas/h".into());
-                                    ui.label(RichText::new(format!("{} testadores · {} relatos · {quedas}", it.relatos, it.testadores)).size(13.0).color(CINZA));
+                                    ui.label(RichText::new(format!("{} testadores · {} relatos · {quedas}", it.testadores, it.relatos)).size(13.0).color(CINZA));
                                     let por: Vec<String> = it.por_gpu.iter().filter(|x| x.1 > 0).filter_map(|(g, _, f)| f.map(|f| format!("{g} {f:.1} fps"))).collect();
                                     if !por.is_empty() {
                                         ui.label(RichText::new(format!("· {}", por.join(" · "))).size(13.0).color(CINZA));
@@ -1409,6 +1483,138 @@ impl App {
             }
             None => {}
         }
+    }
+
+    fn carregar_mods(&mut self) {
+        *self.mods.lock().unwrap() = None;
+        self.mods_pedido = true;
+        let (c, r) = (self.mods.clone(), self.raiz.clone());
+        self.tarefa(move || {
+            *c.lock().unwrap() = Some(crate::mods::carregar(&r));
+        });
+    }
+
+    /// Aba Mods: o catalogo de mods do PortWatch, filtrado pelo port principal. So abre o link
+    /// do projeto; o launcher nao baixa nem instala mod nenhum.
+    fn aba_mods(&mut self, ui: &mut egui::Ui) {
+        use crate::mods::{CATEGORIAS, URL_SITE};
+        if !self.privacidade.aceita() {
+            return;
+        }
+        if !self.mods_pedido {
+            self.carregar_mods();
+        }
+        let estado = self.mods.lock().unwrap().clone();
+        let principal = self.cfg.principal().cloned();
+        // o site identifica o port pelo id ou pelo nome (vodka-continued, Darner...)
+        let ids: Vec<String> = principal.iter().flat_map(|p| [p.id.clone(), p.nome.clone()]).collect();
+
+        rolagem("mods-pagina").show(ui, |ui| {
+            quadro(16.0).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    rotulo(ui, "MODS DO PORTWATCH");
+                    if let Some(Ok(c)) = &estado {
+                        let quando = c.atualizado.get(..16).unwrap_or(&c.atualizado).replace('T', " ");
+                        ui.label(
+                            RichText::new(format!("{} mods · dados de {quando} UTC{}", c.mods.len(), if c.do_cache { " (cópia local, sem rede)" } else { "" }))
+                                .size(13.0)
+                                .color(CINZA),
+                        );
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Abrir o site").clicked() {
+                            abrir_url(URL_SITE);
+                        }
+                        if ui.add_enabled(estado.is_some(), egui::Button::new("Atualizar lista").small()).clicked() {
+                            self.carregar_mods();
+                        }
+                    });
+                });
+                ui.add_space(8.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Categoria").size(13.0).color(SUAVE));
+                    chip(ui, &mut self.mods_cat, String::new(), "Todas");
+                    for (k, nome) in CATEGORIAS {
+                        chip(ui, &mut self.mods_cat, k.to_string(), nome);
+                    }
+                });
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    let nome = principal.as_ref().map(|p| p.nome.as_str()).unwrap_or("o principal");
+                    ui.checkbox(&mut self.mods_do_principal, format!("Só os confirmados em {nome}"));
+                    ui.add(egui::TextEdit::singleline(&mut self.mods_busca).hint_text("Buscar mod").desired_width(220.0));
+                });
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("O launcher só mostra a lista e abre a página do projeto. Revise o código antes de instalar qualquer mod e não instale com o jogo aberto.")
+                        .size(13.0)
+                        .color(CINZA),
+                );
+            });
+            ui.add_space(16.0);
+            let mods = match &estado {
+                None => {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spinner();
+                        ui.label(RichText::new("Buscando os mods no PortWatch...").color(SUAVE));
+                    });
+                    return;
+                }
+                Some(Err(e)) => {
+                    ui.label(RichText::new(e).color(ERRO));
+                    return;
+                }
+                Some(Ok(c)) => &c.mods,
+            };
+            let busca = self.mods_busca.trim().to_lowercase();
+            let lista: Vec<_> = mods
+                .iter()
+                .filter(|m| self.mods_cat.is_empty() || m.categoria == self.mods_cat)
+                .filter(|m| !self.mods_do_principal || m.funciona_em(&ids))
+                .filter(|m| busca.is_empty() || m.nome.to_lowercase().contains(&busca) || m.repo.to_lowercase().contains(&busca) || m.descricao.to_lowercase().contains(&busca))
+                .take(200)
+                .collect();
+            if lista.is_empty() {
+                ui.label(RichText::new("Nenhum mod com esses filtros.").color(SUAVE));
+                return;
+            }
+            for m in lista {
+                egui::Frame::new().fill(cartao_fill()).stroke(Stroke::new(1.0, borda())).corner_radius(12).inner_margin(egui::Margin::symmetric(16, 10)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(semi(&m.nome, 17.0).color(TEXTO));
+                        ui.label(RichText::new(m.categoria_txt()).size(13.0).color(DESTAQUE));
+                        if !m.versao.is_empty() {
+                            ui.label(RichText::new(&m.versao).size(13.0).color(SUAVE));
+                        }
+                        if m.arquivado {
+                            ui.label(RichText::new("parado").size(13.0).color(OURO));
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("Abrir projeto").on_hover_text(&m.url).clicked() {
+                                abrir_url(&m.url);
+                            }
+                        });
+                    });
+                    if !m.descricao.is_empty() {
+                        ui.add(egui::Label::new(RichText::new(&m.descricao).size(14.0).color(TEXTO2)).wrap());
+                    }
+                    let ports: Vec<String> = m.funciona.iter().filter(|f| f.sim > 0).map(|f| format!("{} {}/{}", f.nome, f.sim, f.total)).collect();
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(format!("{} curtidas · {} estrelas{}", m.curtidas, m.estrelas, if m.atualizado.is_empty() { String::new() } else { format!(" · atualizado {}", m.atualizado) }))
+                                .size(13.0)
+                                .color(CINZA),
+                        );
+                        if !ports.is_empty() {
+                            ui.label(RichText::new(format!("· funciona em: {}", ports.join(", "))).size(13.0).color(CINZA));
+                        }
+                    });
+                });
+                ui.add_space(8.0);
+            }
+        });
     }
 
     fn aba_desempenho(&mut self, ui: &mut egui::Ui) {
@@ -2614,6 +2820,34 @@ fn chip_sel(ui: &mut egui::Ui, sel: bool, texto: &str) -> bool {
     let r = ui.add_sized(vec2(cw, ALTURA_CHIP), b).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(texto);
     realce(ui, &r, false);
     r.clicked()
+}
+
+/// Ha quanto tempo foi gravado o arquivo mais recente da pasta de saves (ate 3 niveis abaixo).
+fn save_mais_recente(dir: &std::path::Path) -> Option<String> {
+    fn mais_novo(d: &std::path::Path, nivel: u8, melhor: &mut Option<std::time::SystemTime>) {
+        let Ok(ls) = std::fs::read_dir(d) else { return };
+        for e in ls.flatten() {
+            let Ok(md) = e.metadata() else { continue };
+            if md.is_dir() {
+                if nivel < 3 {
+                    mais_novo(&e.path(), nivel + 1, melhor);
+                }
+            } else if let Ok(t) = md.modified() {
+                if melhor.is_none_or(|m| t > m) {
+                    *melhor = Some(t);
+                }
+            }
+        }
+    }
+    let mut melhor = None;
+    mais_novo(dir, 0, &mut melhor);
+    let s = std::time::SystemTime::now().duration_since(melhor?).unwrap_or_default().as_secs();
+    Some(match s {
+        0..120 => "agora há pouco".into(),
+        120..7200 => format!("há {} min", s / 60),
+        7200..172_800 => format!("há {} h", s / 3600),
+        _ => format!("há {} dias", s / 86_400),
+    })
 }
 
 fn chip<T: PartialEq + Clone>(ui: &mut egui::Ui, atual: &mut T, valor: T, texto: &str) {

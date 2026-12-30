@@ -52,6 +52,8 @@ pub struct Item {
     /// (fabricante, relatos, fps medio)
     pub por_gpu: Vec<(String, u64, Option<f64>)>,
     pub por_so: Vec<(String, u64, Option<f64>)>,
+    /// o site marcou rajada de relatos suspeita (muitos relatos em pouco tempo, poucos testadores)
+    pub suspeito: bool,
 }
 
 impl Item {
@@ -75,6 +77,11 @@ impl Item {
     /// GPU com mais relatos (a que o site mostra no cartao).
     pub fn gpu_principal(&self) -> Option<&str> {
         self.por_gpu.iter().max_by_key(|x| x.1).map(|x| x.0.as_str())
+    }
+    /// Relatos no Windows pelo menos iguais aos do Linux (ou sem dado de sistema).
+    pub fn windows_primeiro(&self) -> bool {
+        let n = |so: &str| self.por_so.iter().find(|x| x.0.eq_ignore_ascii_case(so)).map(|x| x.1).unwrap_or(0);
+        n("Windows") >= n("Linux")
     }
     pub fn etapa_txt(&self) -> &'static str {
         match self.alcancou.as_str() {
@@ -159,6 +166,7 @@ pub fn interpretar(txt: &str) -> Result<Catalogo, String> {
             relatos: b["reports"].as_u64().unwrap_or(0),
             por_gpu: lista_gpu(b.get("byVendor")),
             por_so: lista_gpu(b.get("byOs")),
+            suspeito: b["burst"].as_bool().unwrap_or(false),
         });
     }
     // mesma ordem do site: nota, depois fps
@@ -194,12 +202,23 @@ pub fn carregar(raiz: &Raiz) -> Result<Catalogo, String> {
     }
 }
 
-/// Top 1 do PortWatch para a GPU (maior fps medio nela, so ports em teste e com 10 relatos ou mais).
-pub fn top1<'a>(c: &'a Catalogo, gpu: &str) -> Option<&'a Item> {
-    c.itens
+/// Ranking da GPU: maior fps medio nela, so ports em teste e com 10 relatos ou mais nela.
+/// Com `sem_suspeitos`, tira os que o site marcou com rajada de relatos.
+pub fn ranking<'a>(c: &'a Catalogo, gpu: &str, sem_suspeitos: bool) -> Vec<&'a Item> {
+    let mut v: Vec<&Item> = c
+        .itens
         .iter()
-        .filter(|i| i.status != "retired" && i.por_gpu.iter().any(|(g, n, f)| g.eq_ignore_ascii_case(gpu) && *n >= 10 && f.is_some()))
-        .max_by(|a, b| a.fps_gpu(gpu).partial_cmp(&b.fps_gpu(gpu)).unwrap_or(std::cmp::Ordering::Equal))
+        .filter(|i| i.status != "retired" && !(sem_suspeitos && i.suspeito))
+        .filter(|i| i.por_gpu.iter().any(|(g, n, f)| g.eq_ignore_ascii_case(gpu) && *n >= 10 && f.is_some()))
+        .collect();
+    v.sort_by(|a, b| b.fps_gpu(gpu).partial_cmp(&a.fps_gpu(gpu)).unwrap_or(std::cmp::Ordering::Equal));
+    v
+}
+
+/// Top 1 do PortWatch para a GPU: ranking sem os relatos suspeitos e sem os ports testados
+/// mais no Linux que no Windows (o launcher roda no Windows).
+pub fn top1<'a>(c: &'a Catalogo, gpu: &str) -> Option<&'a Item> {
+    ranking(c, gpu, true).into_iter().find(|i| i.windows_primeiro())
 }
 
 /// O principal acompanha o top 1 da GPU deste PC, quando ele ja esta no launcher e ativo.
