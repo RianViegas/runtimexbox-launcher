@@ -1,4 +1,4 @@
-﻿[package]
+[package]
 name = "runtimexbox"
 version = "1.14.0"
 edition = "2024"
